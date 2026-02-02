@@ -254,31 +254,57 @@ class PivotTree:
           node.is_leaf = True
           self.labels_[node.idx] = leaf_labels
 
-    def find_medoids(self, idx_iter):
 
-          X_medoids, y_medoids, idxs_medoids = [], [], []
+    def _find_medoid_for_label(self, indexes, label, y):
 
-          X_curr, y_curr = self.__X[idx_iter], self.__y[idx_iter]
+        # find same class elements
+        node_indices = np.array(indexes)
 
-          for class_label in set(y_curr):
+        # Prendo le etichette degli indici correnti e controllo 
+        # quali corrispondono a y
+        mask = (y[node_indices] == label)
 
-            idxs = np.where(y_curr == class_label) #find same class elements
+        # Indici globali 
+        target_indices = node_indices[mask]
+        if len(target_indices) == 0:
+            return None  
 
-            idx_reference = (np.array(idx_iter))[idxs]
+        sub_matrix = self.distance_matrix[np.ix_(target_indices, target_indices)]
 
-            sub_matrix_class = (self.distance_matrix[: , idx_reference])[idx_reference] #find distance matrix of same class elements for current node
+        # argmin by cols - 0 axis (rows) will be collapsed
+        min_id = np.argmin(sub_matrix.sum(axis=0))  
 
-            min_id = np.argmin(sub_matrix_class.sum(axis=0))  #find index that minimize the distance in idx_reference (it corresponds to the medoid)
+        return target_indices[min_id]
 
-            best_prot_idx = idx_reference[min_id]
 
-            X_medoids.append(self.__X[best_prot_idx])
+    def find_medoids(self, indexes):
+        """
+        Identifies the representative prototypes (medoids) for each class in the current node.
 
-            y_medoids.append(self.__y[best_prot_idx])
+        For each class present, it selects the sample that minimizes the sum of 
+        pairwise distances to all other samples of the same class. These medoids serve 
+        as descriptive pivots.
 
-            idxs_medoids.append(best_prot_idx)
+        Args:
+            indexes (array-like): Indices of the samples currently in this node.
 
-          return X_medoids, y_medoids, idxs_medoids
+        Returns:
+            tuple: Lists containing the features (X), labels (y), and original indices 
+                   of the identified medoids.
+        """
+        X_medoids, y_medoids, idxs_medoids = [], [], []
+
+        y_curr = self.__y[indexes]
+
+        for class_label in set(y_curr):
+           
+            best_idx = self._find_medoid_for_label(indexes, class_label, y_curr)
+
+            X_medoids.append(self.__X[best_idx])
+            y_medoids.append(self.__y[best_idx])
+            idxs_medoids.append(best_idx)
+ 
+        return X_medoids, y_medoids, idxs_medoids
 
     def choose_pivot_fast(self, idx_iter, random_state):
 
