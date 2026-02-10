@@ -76,7 +76,8 @@ def report_modello(modello, dati_test, target_names=None, nome_file='valutazione
         for line in lines:
             f.write(line + "\n")
 
-    print(f"\t***Risultati salvati in '{nome_file}' (formato .txt)\n\n")
+    # @Edo
+    # print(f"\t***Risultati salvati in '{nome_file}' (formato .txt)\n\n")
 
 
 
@@ -130,6 +131,7 @@ def visualize_tree_with_pivots(pivot_tree, feature_names=None, output_file="albe
         - 'discriminative_pivots': dati, etichette, indici e nomi dei pivot discriminativi.
         - 'descriptive_pivots': dati, etichette, indici e nomi dei pivot descrittivi.
     """ 
+
     tree_structure = pivot_tree.print_tree()
     pivots_data = get_pivots_and_medoids(pivot_tree)
     

@@ -1,12 +1,20 @@
 from RuleTree import *
 
-import kmedoids
+# import kmedoids
 import random
 import math
 import time
 
-from scipy.sparse import csc_matrix
+# from scipy.sparse import csc_matrix
 from sklearn.metrics import pairwise_distances
+
+from colorama import Back, Style
+
+def pcolor(obj):
+    print(Back.GREEN) 
+    print(obj) 
+    print(Style.RESET_ALL)
+
 
 def pariwise_computation(X, X_pivots, metric):
   start_time = time.process_time()
@@ -68,61 +76,64 @@ class RandomRuleStumpForest:
         self.best_random_columns_ = None
 
     def fit(self, X,y):
-      random_sample_seed = self.random_state
-      estimators = {}
-      best_id, best_estimator, best_impurity, best_random_columns = None, None, np.inf, None
-      sub_matrix = None
 
-      for id in range(self.n_estimators):
+        print("FIT")
 
-        rt = RuleTree(max_depth = 1, prune_tree = False,
-                      allow_oblique_splits = self.allow_oblique_splits, force_oblique_splits = self.force_oblique_splits,
-                      max_oblique_features = self.max_oblique_features, random_state = self.random_state)
+        random_sample_seed = self.random_state
+        estimators = {}
+        best_id, best_estimator, best_impurity, best_random_columns = None, None, np.inf, None
+        sub_matrix = None
 
+        for id in range(self.n_estimators):
+
+            rt = RuleTree(max_depth = 1, prune_tree = False,
+                    allow_oblique_splits = self.allow_oblique_splits, force_oblique_splits = self.force_oblique_splits,
+                    max_oblique_features = self.max_oblique_features, random_state = self.random_state)
+
+            
+            np.random.seed(random_sample_seed)
+            random_columns = np.random.choice(range(X.shape[1]), size = self.max_features, replace = False)
+            if random_sample_seed != None:
+                random_sample_seed += 1
+
+            if self.bootstrap == False:
+                rt.fit(X[: , random_columns], y)
+            else:
+                np.random.seed(random_sample_seed)
+                random_rows = np.random.choice(range(X.shape[0]), size = self.max_samples)
+                if random_sample_seed != None:
+                    random_sample_seed += 1
         
-        np.random.seed(random_sample_seed)
-        random_columns = np.random.choice(range(X.shape[1]), size = self.max_features, replace = False)
-        if random_sample_seed != None:
-            random_sample_seed += 1
 
-        if self.bootstrap == False:
-          rt.fit(X[: , random_columns], y)
-        else:
-          np.random.seed(random_sample_seed)
-          random_rows = np.random.choice(range(X.shape[0]), size = self.max_samples)
-          if random_sample_seed != None:
-              random_sample_seed += 1
-       
+                rt.fit(X[: , random_columns][random_rows], y[random_rows])
 
-          rt.fit(X[: , random_columns][random_rows], y[random_rows])
+            if len(rt._node_dict) > 1:
+                impurity_l = rt._node_dict[1].impurity
+                impurity_r = rt._node_dict[2].impurity
 
-        if len(rt._node_dict) > 1:
-          impurity_l = rt._node_dict[1].impurity
-          impurity_r = rt._node_dict[2].impurity
+                l_samples = rt._node_dict[1].samples
+                r_samples = rt._node_dict[2].samples
+                nbr_samples = l_samples + r_samples
 
-          l_samples = rt._node_dict[1].samples
-          r_samples = rt._node_dict[2].samples
-          nbr_samples = l_samples + r_samples
+                impurity_ob = l_samples / nbr_samples * impurity_l + r_samples / nbr_samples * impurity_r
 
-          impurity_ob = l_samples / nbr_samples * impurity_l + r_samples / nbr_samples * impurity_r
+                #print(id, random_columns, impurity_ob)
 
-          #print(id, random_columns, impurity_ob)
+                if impurity_ob < best_impurity:
+                    best_impurity = impurity_ob
+                    best_estimator = rt
+                    best_id = id
+                    best_random_columns = random_columns
+                    sub_matrix = X[:, random_columns]
 
-          if impurity_ob < best_impurity:
-            best_impurity = impurity_ob
-            best_estimator = rt
-            best_id = id
-            best_random_columns = random_columns
-            sub_matrix = X[:, random_columns]
+                if self.save_trees:
+                    estimators[id] = rt
 
-          if self.save_trees:
-            estimators[id] = rt
+            else:
+                continue
 
-        else:
-          continue
-
-      self.best_estimator_ = best_estimator
-      self.best_random_columns_ = best_random_columns
+        self.best_estimator_ = best_estimator
+        self.best_random_columns_ = best_random_columns
 
 
 
@@ -251,31 +262,67 @@ class PivotTree:
           node.is_leaf = True
           self.labels_[node.idx] = leaf_labels
 
-    def find_medoids(self, idx_iter):
+    def find_medoids(self, idxs_iter):
+        """
+        Identifies the representative medoids for each class within a specific data subset.
 
-          X_medoids, y_medoids, idxs_medoids = [], [], []
+        For each unique class label present in the subset defined by `idxs_iter`, 
+        this method extracts the corresponding sub-matrix from the pre-computed 
+        distance matrix. The medoid is identified as the point that minimizes the 
+        sum of distances (dissimilarities) to all other points belonging to the 
+        same class.
 
-          X_curr, y_curr = self.__X[idx_iter], self.__y[idx_iter]
+        Parameters
+        ----------
+        idxs_iter : array_like of int
+            A list or array of integers representing the global indices of the 
+            data points to be considered in this iteration (the current subset).
 
-          for class_label in set(y_curr):
+        Returns
+        -------
+        X_meds : ndarray
+            The feature vectors corresponding to the identified medoids.
+        y_meds : ndarray
+            The class labels corresponding to the identified medoids.
+        idxs_meds : ndarray
+            The original global indices of the identified medoids within the dataset.
 
-            idxs = np.where(y_curr == class_label) #find same class elements
+        Notes
+        -----
+        This method relies on `self.distance_matrix` being pre-computed and 
+        symmetric. The medoid is determined by finding the index with the 
+        minimum row (or column) sum in the class-specific distance sub-matrix.
+        """
 
-            idx_reference = (np.array(idx_iter))[idxs]
+        idxs_iter = np.asarray(idxs_iter)
 
-            sub_matrix_class = (self.distance_matrix[: , idx_reference])[idx_reference] #find distance matrix of same class elements for current node
+        y_curr = self.__y[idxs_iter]
 
-            min_id = np.argmin(sub_matrix_class.sum(axis=0))  #find index that minimize the distance in idx_reference (it corresponds to the medoid)
+        # Raccolgo solo gli indici dei medoid migliori
+        meds_idxs = []
 
-            best_prot_idx = idx_reference[min_id]
+        for class_label in np.unique(y_curr):
+            mask = (y_curr == class_label)
 
-            X_medoids.append(self.__X[best_prot_idx])
+            idxs_class_global = idxs_iter[mask]
 
-            y_medoids.append(self.__y[best_prot_idx])
+            # Estrazione (sotto) Matrice delle distanze tra tutti 
+            # i punti/istanze della stessa classe
+            class_sub_matrix = self.distance_matrix[
+                np.ix_(idxs_class_global, idxs_class_global)
+            ]
+            # Find index that minimize the distance in idxs_class_global (the medoid)
+            local_min_idx = np.argmin(class_sub_matrix.sum())  
 
-            idxs_medoids.append(best_prot_idx)
+            best_prot_idx = idxs_class_global[local_min_idx]
 
-          return X_medoids, y_medoids, idxs_medoids
+            # Cumulo solo gli indici
+            meds_idxs.append(best_prot_idx)
+
+        meds_idxs = np.array(meds_idxs)
+
+        # Dagli indici ritorno __X e __y
+        return self.__X[meds_idxs], self.__y[meds_idxs], meds_idxs
 
     def choose_pivot_fast(self, idx_iter, random_state):
 
@@ -826,7 +873,7 @@ class PivotTree:
     def print_tree(self, precision=2, cat_precision=0):
         #nbr_features = self.__X.shape[1]
         rules = self.rules_to_tree_print_
-        print(rules)
+        # print(rules)
 
         s_rules = ""
         for rule in rules:

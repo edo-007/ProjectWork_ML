@@ -251,3 +251,9 @@ pyrightconfig.json
 # @Edo
 PivotTree/.venv
 PivotTree/requirements.txt
+PivotTree/runtest.py
+PivotTree/Output
+# @END #################
+
+
+
