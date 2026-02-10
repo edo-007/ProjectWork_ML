@@ -8,9 +8,6 @@ import time
 from scipy.sparse import csc_matrix
 from sklearn.metrics import pairwise_distances
 
-
-
-
 def pariwise_computation(X, X_pivots, metric):
   start_time = time.process_time()
   X_reduced = pairwise_distances(X, X_pivots, metric)
