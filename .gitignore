@@ -250,4 +250,4 @@ pyrightconfig.json
 
 # @Edo
 PivotTree/.venv
-PivotTree/.requirements.txt
+PivotTree/requirements.txt
