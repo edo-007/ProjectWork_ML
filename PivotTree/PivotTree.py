@@ -1,4 +1,5 @@
 from RuleTree import *
+from sklearn.metrics import pairwise_distances
 
 # import kmedoids
 import random
@@ -6,14 +7,27 @@ import math
 import time
 
 # from scipy.sparse import csc_matrix
-from sklearn.metrics import pairwise_distances
 
-from colorama import Back, Style
 
-def pcolor(obj):
-    print(Back.GREEN) 
-    print(obj) 
+import numpy as np
+from colorama import Back, Style 
+
+def pcolor(obj, title="Output", color=Back.GREEN):
+    """
+    Stampa un oggetto con un titolo e un colore di sfondo specifico.
+    Gestisce diversamente array (1D) e matrici (2D).
+    """
+    
+    # Imposta il colore e lo stile per il titolo
+    print(color + Style.BRIGHT + f"--- {title} ---" + Style.NORMAL)
+    if isinstance(obj, np.ndarray) and obj.ndim > 1:
+        print(obj)
+    else:
+        print(obj)
+
     print(Style.RESET_ALL)
+
+
 
 
 def pariwise_computation(X, X_pivots, metric):
@@ -326,11 +340,11 @@ class PivotTree:
 
     def choose_pivot_fast(self, idx_iter, random_state):
 
-          X_pivots, y_pivots, idxs_pivots = [], [], []
+        X_pivots, y_pivots, idxs_pivots = [], [], []
 
-          X_curr, y_curr = self.__X[idx_iter], self.__y[idx_iter] #current node samples
+        y_curr = self.__y[idx_iter] # current node samples
 
-          for class_label in set(y_curr):
+        for class_label in set(y_curr):
 
             idxs = np.where(y_curr == class_label) #get index of element of same class in the node
 
@@ -340,63 +354,63 @@ class PivotTree:
 
             force_axis = False
 
-            if self.pivot_oblique_choice_features != None:
-              if self.approximation and (len(idx_iter) > self.max_samples_approximation):
-                forest_obl = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
-                                       max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), bootstrap = self.bootstrap,
-                                       max_oblique_features = self.pivot_oblique_choice_features,
-                                       allow_oblique_splits = True, force_oblique_splits = True, prune_tree = False)
+            if self.pivot_oblique_choice_features is not None:
+                if self.approximation and (len(idx_iter) > self.max_samples_approximation):
+                    forest_obl = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
+                                        max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), bootstrap = self.bootstrap,
+                                        max_oblique_features = self.pivot_oblique_choice_features,
+                                        allow_oblique_splits = True, force_oblique_splits = True, prune_tree = False)
 
-                forest_obl.fit(sub_matrix_class, y_curr)
-                model_obl, best_random_columns_selected = forest_obl.best_estimator_, forest_obl.best_random_columns_
-                olq_root_node = model_obl._node_dict[0]
+                    forest_obl.fit(sub_matrix_class, y_curr)
+                    model_obl, best_random_columns_selected = forest_obl.best_estimator_, forest_obl.best_random_columns_
+                    olq_root_node = model_obl._node_dict[0]
 
-                idx_reference = idx_reference[best_random_columns_selected]
-                sub_matrix_class = (self.distance_matrix[: , idx_reference])[idx_iter]
-               
-              else:
+                    idx_reference = idx_reference[best_random_columns_selected]
+                    sub_matrix_class = (self.distance_matrix[: , idx_reference])[idx_iter]
                 
-                model_obl = RuleTree(max_depth=1, random_state = random_state,
-                             allow_oblique_splits = True, force_oblique_splits = True,
-                             max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True)
+                else:
+                    
+                    model_obl = RuleTree(max_depth=1, random_state = random_state,
+                                allow_oblique_splits = True, force_oblique_splits = True,
+                                max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True)
 
-                model_obl.fit(sub_matrix_class, y_curr) #if no variance, this will be a decision tree split
-                olq_root_node = model_obl._node_dict[0]
+                    model_obl.fit(sub_matrix_class, y_curr) #if no variance, this will be a decision tree split
+                    olq_root_node = model_obl._node_dict[0]
 
-              if olq_root_node.is_oblique == True:
-                model = model_obl
+                if olq_root_node.is_oblique == True:
+                    model = model_obl
 
-              else:
-                force_axis = True
+                else:
+                    force_axis = True
 
 
-            if (type(self.pivot_oblique_choice_features) == type(None)) or (force_axis == True):
-              if self.approximation and (len(idx_iter) > self.max_samples_approximation):
+            if (self.pivot_oblique_choice_features is None) or (force_axis == True):
+                if self.approximation and (len(idx_iter) > self.max_samples_approximation):
             
-                forest_axis = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
-                                       max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), bootstrap = self.bootstrap,
-                                       max_oblique_features = self.pivot_oblique_choice_features,
-                                       allow_oblique_splits = False, force_oblique_splits = False, prune_tree = False)
+                    forest_axis = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
+                                        max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), bootstrap = self.bootstrap,
+                                        max_oblique_features = self.pivot_oblique_choice_features,
+                                        allow_oblique_splits = False, force_oblique_splits = False, prune_tree = False)
 
-                forest_axis.fit(sub_matrix_class, y_curr)
-                model_axis, best_random_columns_selected = forest_axis.best_estimator_, forest_axis.best_random_columns_
-                model = model_axis
+                    forest_axis.fit(sub_matrix_class, y_curr)
+                    model_axis, best_random_columns_selected = forest_axis.best_estimator_, forest_axis.best_random_columns_
+                    model = model_axis
 
-                idx_reference = idx_reference[best_random_columns_selected]
-                sub_matrix_class = (self.distance_matrix[: , idx_reference])[idx_iter]
+                    idx_reference = idx_reference[best_random_columns_selected]
+                    sub_matrix_class = (self.distance_matrix[: , idx_reference])[idx_iter]
             
 
-              else:
+                else:
 
-                  model_axis = RuleTree(max_depth=1, random_state = random_state,
-                             allow_oblique_splits = False, force_oblique_splits = False,
-                             max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True)
+                    model_axis = RuleTree(max_depth=1, random_state = random_state,
+                                allow_oblique_splits = False, force_oblique_splits = False,
+                                max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True)
 
-                  model = model_axis
+                    model = model_axis
 
             if model == None:
-              print('No classifier defined for class from approximation process', class_label)
-              continue
+                print('No classifier defined for class from approximation process', class_label)
+                continue
 
             model.fit(sub_matrix_class, y_curr)
 
@@ -404,40 +418,39 @@ class PivotTree:
             clf = root_node.clf #get classifier stump associated to root node
 
             if clf == None:
-              print('No classifier defined for class', class_label)
-              continue
+                print('No classifier defined for class', class_label)
+                continue
 
             if not root_node.is_oblique:
-              feat = clf.tree_.feature[0]
-              X_prot, y_prot = self.__X[idx_reference[feat]], self.__y[idx_reference[feat]]
-        
-              X_pivots.append(np.array([X_prot]))
-              y_pivots.append(np.array([y_prot]))
-              idxs_pivots.append(np.array([idx_reference[feat]]))
+                feat = clf.tree_.feature[0]
+                X_prot, y_prot = self.__X[idx_reference[feat]], self.__y[idx_reference[feat]]
+            
+                X_pivots.append(np.array([X_prot]))
+                y_pivots.append(np.array([y_prot]))
+                idxs_pivots.append(np.array([idx_reference[feat]]))
 
             else:
-              pca_feat = clf.oblq_clf.tree_.feature[0]
-              feat_list = np.where(clf.u_weights != 0)[0].tolist()
+                pca_feat = clf.oblq_clf.tree_.feature[0]
+                feat_list = np.where(clf.u_weights != 0)[0].tolist()
 
-              coef = clf.householder_matrix[:, pca_feat][feat_list].tolist()
+                coef = clf.householder_matrix[:, pca_feat][feat_list].tolist()
 
-              X_prot, y_prot = self.__X[idx_reference[feat_list]], self.__y[idx_reference[feat_list]]
-              
-              X_pivots.append(X_prot)
-              y_pivots.append(y_prot)
-              idxs_pivots.append(idx_reference[feat_list])
+                X_prot, y_prot = self.__X[idx_reference[feat_list]], self.__y[idx_reference[feat_list]]
+                
+                X_pivots.append(X_prot)
+                y_pivots.append(y_prot)
+                idxs_pivots.append(idx_reference[feat_list])
 
-          if len(X_pivots) == 0: #if no pivots extracted
+        if len(X_pivots) == 0: #if no pivots extracted
             return X_pivots, y_pivots, idxs_pivots
 
-          if self.pivot_oblique_choice_features != None:
+        if self.pivot_oblique_choice_features != None:
             X_pivots = list(np.concatenate(X_pivots))
-           
             y_pivots = list(np.concatenate(y_pivots))
-            
             idxs_pivots = list(np.concatenate(idxs_pivots))
 
-          return X_pivots, y_pivots, idxs_pivots
+        return X_pivots, y_pivots, idxs_pivots
+
 
     def fit(self, X, y):
         # self.processPoolExecutor = ProcessPoolExecutor(self.n_jobs, initializer=init_pool, initargs=(__X,))
@@ -445,18 +458,12 @@ class PivotTree:
         self.__X = X
         self.__y = y
 
-        if type(self.distance_matrix) == type(None):
-          #('COMPUTING MATRIX')
-          ref_matrix = (self.__X)
-          pairwise_dist_matrix = pairwise_distances(ref_matrix, metric = self.pairwise_metric)
-          self.distance_matrix = pairwise_dist_matrix
-        else:
-          pass
-          #('PRECOMPUTED MATRIX')
+        if self.distance_matrix == None:
+            # ----------- Distance Matrix ----------------------------------------------------
+            self.distance_matrix = pairwise_distances(self.__X, metric = self.pairwise_metric)
+        else: pass
 
-
-        n_features = X.shape[1]
-        n_idx = X.shape[0]
+        n_idx, n_features = X.shape
         idx = np.arange(n_idx)
 
         self.labels_ = -1 * np.ones(n_idx).astype(int)
@@ -540,12 +547,8 @@ class PivotTree:
             node.discriminative_pivot_indexes = idxs_pivots
             node.discriminative_pivot_names = ['node_id: ' + str(node.node_id) + ' pivot: ' + str(x) for x in (idxs_pivots)] #name disc pivots
 
-
-   
-
             overall_prototypes_idxs = (np.concatenate([idxs_pivots, idxs_medoids])).astype(int)
             X_reduced = (self.distance_matrix[: , overall_prototypes_idxs])[idx_iter]
-
 
             clf.fit(X_reduced, self.__y[idx_iter]) #fit decision tree
             labels = clf.apply(X_reduced)
