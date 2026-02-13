@@ -1,5 +1,4 @@
 from RuleTree import *
-from sklearn.metrics import pairwise_distances
 
 # import kmedoids
 import random
@@ -11,6 +10,7 @@ import time
 
 import numpy as np
 from colorama import Back, Style 
+from sklearn.metrics import pairwise_distances
 
 def pcolor(obj, title="Output", color=Back.GREEN):
     """

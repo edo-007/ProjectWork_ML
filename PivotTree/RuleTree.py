@@ -94,9 +94,6 @@ def is_verified(X, rules, count_cond=False, relative_count=False):
     return verified_list
 
 
-
-
-
 class ObliqueHouseHolderSplit:
     def __init__(
         self,
@@ -803,44 +800,4 @@ class RuleTree:
             s_rules += "%s\n" % s
 
         return s_rules
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
