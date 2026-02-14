@@ -196,6 +196,12 @@ class PivotTreeNode:
         self.descriptive_pivot_indexes = idsx
         self.descriptive_pivot_names = ['node_id: ' + str(self.node_id) + ' medoid: ' + str(x) for x in (self.descriptive_pivot_indexes)] #name medoids
         
+    def set_discriminatve_pivots(self, X,y,idsx):
+        self.X_pivot_discriminative = X
+        self.y_pivot_discriminative = y
+        self.discriminative_pivot_indexes = idsx
+        self.discriminative_pivot_names = ['node_id: ' + str(self.node_id) + ' medoid: ' + str(x) for x in (self.discriminative_pivot_indexes)] #name medoids
+
 
 class PivotTree:
 
@@ -356,6 +362,191 @@ class PivotTree:
         # Dagli indici ritorno __X e __y
         return self.__X[meds_idxs], self.__y[meds_idxs], meds_idxs
 
+    def fit(self, X, y):
+
+        self.__X = X
+        self.__y = y
+
+        if self.distance_matrix == None:
+            # ----------- Distance Matrix ----------------------------------------------------
+            self.distance_matrix = pairwise_distances(self.__X, metric = self.pairwise_metric)
+        else: pass
+
+        n_idx, n_features = X.shape
+        idx = np.arange(n_idx)
+
+        self.labels_ = -1 * np.ones(n_idx).astype(int)
+
+        node_id = 0
+        majority_class = st.mode(self.__y)
+        root_node = PivotTreeNode(idx, node_id, majority_class, parent_id=-1) ##########
+        self._node_dict[root_node.node_id] = root_node
+
+        self.__queue.append((idx, 0, root_node))
+
+        nbr_curr_nodes = 0
+
+        res = prepare_data(X, self.max_nbr_values, self.max_nbr_values_cat)
+        self.is_categorical_feature, X = res
+
+        self.__X = X
+
+        self.con_indexes = np.array([i for i in range(n_features) if not self.is_categorical_feature[i]])
+        self.cat_indexes = np.array([i for i in range(n_features) if self.is_categorical_feature[i]])
+
+        while len(self.__queue) > 0:
+            # check on the numbers of nodes
+
+            idx_iter, node_depth, node = self.__queue.pop(0)
+
+            nbr_samples = len(idx_iter)
+
+            if self._should_stop(idx_iter, nbr_curr_nodes, node_depth):
+                self._make_leaf(node)
+                nbr_curr_nodes += 1
+                continue
+
+            # --- Selezione modello -----
+            clf = self._get_selected_model()
+
+            # --- Selezione pivots RAPPRESENTATIVI (medoids) -----
+            X_medoids, y_medoids, idxs_medoids = self.find_medoids(idx_iter)
+            node.set_descriptive_pivots(X_medoids, y_medoids, idxs_medoids)
+            
+            # --- Selezione pivots DISCRIMINATIVI  -----
+            X_prots, y_prots, idxs_pivots = self.choose_pivot_fast(idx_iter, random_state = self.random_state)
+
+            if len(X_prots) == 0 and len(X_medoids) == 0:
+              self._make_leaf(node)
+              nbr_curr_nodes +=1
+              continue
+
+            # `self.pivot_oblique_choice_features`
+            # Determina se, per trovare i pivot migliori, l'algoritmo debba usare semplici decision stump 
+            # (parallel axis) o tentare split obliqui più complessi.
+            if self.pivot_oblique_choice_features is None and len(X_prots) > 0:
+                X_prots, y_prots , idxs_pivots = np.concatenate(X_prots), np.concatenate(y_prots), np.concatenate(idxs_pivots)
+
+            node.set_discriminatve_pivots(X_prots, y_prots, idxs_pivots)
+
+            overall_prototypes_idxs = (np.concatenate([idxs_pivots, idxs_medoids])).astype(int)
+            X_reduced = (self.distance_matrix[: , overall_prototypes_idxs])[idx_iter]
+
+            clf.fit(X_reduced, self.__y[idx_iter]) #fit decision tree
+            labels = clf.apply(X_reduced)
+
+            is_oblique = False
+            if self.allow_oblique_splits:
+                olq_clf = ObliqueHouseHolderSplit(
+                    max_oblique_features=self.max_oblique_features,
+                    min_samples_leaf=self.min_samples_leaf,
+                    min_samples_split=self.min_samples_split,
+                    random_state=self.random_state,
+
+                )
+
+                # obl_fitting = olq_clf.fit(X_reduced, self.__y[idx_iter]) #fit oblique tree
+
+                                                          
+                if olq_clf.oblq_clf != None:
+                  #if oblq_clf is not NONE, meaning we have successfully done the split,
+                  #then perform the comparison with the splits, otherwise use the decision tree split
+
+                  labels_ob = olq_clf.apply(X_reduced)
+
+                  vals, counts = np.unique(labels, return_counts=True)
+                  if len(vals) == 1:
+                      impurity_ap = np.inf
+                  else:
+                      impurity_l = clf.tree_.impurity[1]
+                      impurity_r = clf.tree_.impurity[2]
+                      impurity_ap = counts[0] / nbr_samples * impurity_l + counts[1] / nbr_samples * impurity_r
+
+                  vals, counts = np.unique(labels_ob, return_counts=True)
+                  if len(vals) == 1:
+                      impurity_ob = np.inf
+                  else:
+                      impurity_l_ob = olq_clf.oblq_clf.tree_.impurity[1]
+                      impurity_r_ob = olq_clf.oblq_clf.tree_.impurity[2]
+                      impurity_ob = counts[0] / nbr_samples * impurity_l_ob + counts[1] / nbr_samples * impurity_r_ob
+
+                  if self.force_oblique_splits or impurity_ob < impurity_ap:   # acc_olq > acc_par:
+                      
+                      clf = olq_clf
+                      is_oblique = True
+
+            labels = clf.apply(X_reduced)
+            y_pred = clf.predict(X_reduced)
+
+            if len(np.unique(labels)) == 1:
+                print('Unique labels found')
+                self._make_leaf(node)
+                nbr_curr_nodes += 1
+                continue
+
+            idx_l, idx_r = np.where(labels == 1)[0], np.where(labels == 2)[0]
+
+            idx_all_l = idx_iter[idx_l]
+            idx_all_r = idx_iter[idx_r]
+
+            label_l = st.mode(self.__y[idx_all_l])
+            label_r = st.mode(self.__y[idx_all_r])
+
+            node_id += 1
+            if not is_oblique:
+                impurity_l = clf.tree_.impurity[1]
+            else:
+                impurity_l = clf.oblq_clf.tree_.impurity[1]
+
+            node_l = PivotTreeNode(idx=idx_all_l, node_id=node_id, label=label_l,
+                                  parent_id=node.node_id, impurity=impurity_l,
+                                  ) ###
+
+            node_id += 1
+            if not is_oblique:
+                impurity_r = clf.tree_.impurity[2]
+            else:
+                impurity_r = clf.oblq_clf.tree_.impurity[2]
+
+            node_r = PivotTreeNode(idx=idx_all_r, node_id=node_id, label=label_r,
+                                  parent_id=node.node_id, impurity=impurity_r,
+                                  )  ###
+            node.clf = clf
+
+
+            node.node_l = node_l
+            node.node_r = node_r
+
+
+            if not is_oblique:
+                node.impurity = clf.tree_.impurity[0]
+            else:
+                node.impurity = clf.oblq_clf.tree_.impurity[0]
+            node.is_oblique = is_oblique
+
+            self.__tree_structure[node.node_id] = (node_l.node_id, node_r.node_id)
+            self._node_dict[node_l.node_id] = node_l
+            self._node_dict[node_r.node_id] = node_r
+
+            self.__queue.append((idx_all_l, node_depth + 1, node_l))
+            self.__queue.append((idx_all_r, node_depth + 1, node_r))
+
+
+        if self.prune_tree:
+            self._prune_tree()
+
+        self.root_ = root_node
+
+        self.label_encoder_ = LabelEncoder()
+        if self.model_type == 'clf':
+                self.labels_ = self.label_encoder_.fit_transform(self.labels_)
+
+        if len(self._node_dict) > 1:
+          self.rules_to_tree_print_ = self._get_rules_to_print_tree()
+          self.rules_ = self._get_rules()
+          self.rules_ = self._compact_rules()
+          self.rules_s_ = self._rules2str()
+
     def choose_pivot_fast(self, idx_iter, random_state):
         """
         Identifies the descriptive (pivots) for each class 
@@ -477,199 +668,12 @@ class PivotTree:
         if len(X_pivots) == 0: #if no pivots extracted
             return X_pivots, y_pivots, idxs_pivots
 
-        if self.pivot_oblique_choice_features != None:
+        if self.pivot_oblique_choice_features is not None:
             X_pivots = list(np.concatenate(X_pivots))
             y_pivots = list(np.concatenate(y_pivots))
             idxs_pivots = list(np.concatenate(idxs_pivots))
 
         return X_pivots, y_pivots, idxs_pivots
-
-
-    def fit(self, X, y):
-
-        self.__X = X
-        self.__y = y
-
-        if self.distance_matrix == None:
-            # ----------- Distance Matrix ----------------------------------------------------
-            self.distance_matrix = pairwise_distances(self.__X, metric = self.pairwise_metric)
-        else: pass
-
-        n_idx, n_features = X.shape
-        idx = np.arange(n_idx)
-
-        self.labels_ = -1 * np.ones(n_idx).astype(int)
-
-        node_id = 0
-        majority_class = st.mode(self.__y)
-        root_node = PivotTreeNode(idx, node_id, majority_class, parent_id=-1) ##########
-        self._node_dict[root_node.node_id] = root_node
-
-        self.__queue.append((idx, 0, root_node))
-
-        nbr_curr_nodes = 0
-
-        res = prepare_data(X, self.max_nbr_values, self.max_nbr_values_cat)
-        self.is_categorical_feature, X = res
-
-        self.__X = X
-
-        self.con_indexes = np.array([i for i in range(n_features) if not self.is_categorical_feature[i]])
-        self.cat_indexes = np.array([i for i in range(n_features) if self.is_categorical_feature[i]])
-
-        while len(self.__queue) > 0:
-            # check on the numbers of nodes
-
-            idx_iter, node_depth, node = self.__queue.pop(0)
-
-            nbr_samples = len(idx_iter)
-
-            if self._should_stop(idx_iter, nbr_curr_nodes, node_depth):
-                self._make_leaf(node)
-                nbr_curr_nodes += 1
-                continue
-
-            # --- Selezione modello -----
-            clf = self._get_selected_model()
-
-            # --- Selezione pivots RAPPRESENTATIVI (medoids) -----
-            X_medoids, y_medoids, idxs_medoids = self.find_medoids(idx_iter)
-            node.set_descriptive_pivots(X_medoids, y_medoids, idxs_medoids)
-            
-            # --- Selezione pivots DISCRIMINATIVI  -----
-            X_prots, y_prots, idxs_pivots = self.choose_pivot_fast(idx_iter, random_state = self.random_state)
-
-            if len(X_prots) == 0 and len(X_medoids) == 0:
-              self._make_leaf(node)
-              nbr_curr_nodes +=1
-              continue
-
-            if self.pivot_oblique_choice_features == None and len(X_prots) > 0 :
-              X_prots, y_prots , idxs_pivots = np.concatenate(X_prots), np.concatenate(y_prots), np.concatenate(idxs_pivots)
-
-            node.X_pivot_discriminative = X_prots
-            node.y_pivot_discriminative = y_prots
-            node.discriminative_pivot_indexes = idxs_pivots
-            node.discriminative_pivot_names = ['node_id: ' + str(node.node_id) + ' pivot: ' + str(x) for x in (idxs_pivots)] #name disc pivots
-
-            overall_prototypes_idxs = (np.concatenate([idxs_pivots, idxs_medoids])).astype(int)
-            X_reduced = (self.distance_matrix[: , overall_prototypes_idxs])[idx_iter]
-
-            clf.fit(X_reduced, self.__y[idx_iter]) #fit decision tree
-            labels = clf.apply(X_reduced)
-
-            is_oblique = False
-            if self.allow_oblique_splits:
-                olq_clf = ObliqueHouseHolderSplit(
-                    max_oblique_features=self.max_oblique_features,
-                    min_samples_leaf=self.min_samples_leaf,
-                    min_samples_split=self.min_samples_split,
-                    random_state=self.random_state,
-
-                )
-
-                # obl_fitting = olq_clf.fit(X_reduced, self.__y[idx_iter]) #fit oblique tree
-
-                                                          
-                if olq_clf.oblq_clf != None:
-                  #if oblq_clf is not NONE, meaning we have successfully done the split,
-                  #then perform the comparison with the splits, otherwise use the decision tree split
-
-                  labels_ob = olq_clf.apply(X_reduced)
-
-                  vals, counts = np.unique(labels, return_counts=True)
-                  if len(vals) == 1:
-                      impurity_ap = np.inf
-                  else:
-                      impurity_l = clf.tree_.impurity[1]
-                      impurity_r = clf.tree_.impurity[2]
-                      impurity_ap = counts[0] / nbr_samples * impurity_l + counts[1] / nbr_samples * impurity_r
-
-                  vals, counts = np.unique(labels_ob, return_counts=True)
-                  if len(vals) == 1:
-                      impurity_ob = np.inf
-                  else:
-                      impurity_l_ob = olq_clf.oblq_clf.tree_.impurity[1]
-                      impurity_r_ob = olq_clf.oblq_clf.tree_.impurity[2]
-                      impurity_ob = counts[0] / nbr_samples * impurity_l_ob + counts[1] / nbr_samples * impurity_r_ob
-
-                  if self.force_oblique_splits or impurity_ob < impurity_ap:   # acc_olq > acc_par:
-                      
-                      clf = olq_clf
-                      is_oblique = True
-
-            labels = clf.apply(X_reduced)
-            y_pred = clf.predict(X_reduced)
-
-            if len(np.unique(labels)) == 1:
-                print('Unique labels found')
-                self._make_leaf(node)
-                nbr_curr_nodes += 1
-                continue
-
-            idx_l, idx_r = np.where(labels == 1)[0], np.where(labels == 2)[0]
-
-            idx_all_l = idx_iter[idx_l]
-            idx_all_r = idx_iter[idx_r]
-
-            label_l = st.mode(self.__y[idx_all_l])
-            label_r = st.mode(self.__y[idx_all_r])
-
-            node_id += 1
-            if not is_oblique:
-                impurity_l = clf.tree_.impurity[1]
-            else:
-                impurity_l = clf.oblq_clf.tree_.impurity[1]
-
-            node_l = PivotTreeNode(idx=idx_all_l, node_id=node_id, label=label_l,
-                                  parent_id=node.node_id, impurity=impurity_l,
-                                  ) ###
-
-            node_id += 1
-            if not is_oblique:
-                impurity_r = clf.tree_.impurity[2]
-            else:
-                impurity_r = clf.oblq_clf.tree_.impurity[2]
-
-            node_r = PivotTreeNode(idx=idx_all_r, node_id=node_id, label=label_r,
-                                  parent_id=node.node_id, impurity=impurity_r,
-                                  )  ###
-            node.clf = clf
-
-
-            node.node_l = node_l
-            node.node_r = node_r
-
-
-            if not is_oblique:
-                node.impurity = clf.tree_.impurity[0]
-            else:
-                node.impurity = clf.oblq_clf.tree_.impurity[0]
-            node.is_oblique = is_oblique
-
-            self.__tree_structure[node.node_id] = (node_l.node_id, node_r.node_id)
-            self._node_dict[node_l.node_id] = node_l
-            self._node_dict[node_r.node_id] = node_r
-
-            self.__queue.append((idx_all_l, node_depth + 1, node_l))
-            self.__queue.append((idx_all_r, node_depth + 1, node_r))
-
-
-        if self.prune_tree:
-            self._prune_tree()
-
-        self.root_ = root_node
-
-        self.label_encoder_ = LabelEncoder()
-        if self.model_type == 'clf':
-                self.labels_ = self.label_encoder_.fit_transform(self.labels_)
-
-        if len(self._node_dict) > 1:
-          self.rules_to_tree_print_ = self._get_rules_to_print_tree()
-          self.rules_ = self._get_rules()
-          self.rules_ = self._compact_rules()
-          self.rules_s_ = self._rules2str()
-
 
     def _get_selected_model(self):
         if self.model_type == 'clf':
@@ -687,7 +691,6 @@ class PivotTree:
                 random_state=self.random_state,
             )
         else: raise Exception('Unknown model %s' % self.model_type)
-
 
     def _should_stop(self, idx_iter, nbr_curr_nodes, node_depth):
         """
@@ -716,8 +719,6 @@ class PivotTree:
                 or node_depth >= self.max_depth:
             return True
         return False
-
-
 
     def predict(self, X, get_leaf=False, get_rule=False):
         idx = np.arange(X.shape[0])
