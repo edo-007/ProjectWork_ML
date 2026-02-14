@@ -276,9 +276,15 @@ class PivotTree:
           node.is_leaf = True
           self.labels_[node.idx] = leaf_labels
 
+
+
+    # Il medoide rappresenta l'esempio più tipico dei una determinata classe.
+    # Selezione pivots DESCRITTIVI
     def find_medoids(self, idxs_iter):
         """
-        Identifies the representative medoids for each class within a specific data subset.
+        Identifies the representative medoids (pivots) for each class 
+        within a specific data subset.
+
 
         For each unique class label present in the subset defined by `idxs_iter`, 
         this method extracts the corresponding sub-matrix from the pre-computed 
@@ -306,6 +312,12 @@ class PivotTree:
         This method relies on `self.distance_matrix` being pre-computed and 
         symmetric. The medoid is determined by finding the index with the 
         minimum row (or column) sum in the class-specific distance sub-matrix.
+
+        Paper
+        -----
+        A representative pivot is an instance that maximizes the similarity with 
+        all the other instances described by the same node and belonging to the 
+        same class.
         """
 
         idxs_iter = np.asarray(idxs_iter)
@@ -338,7 +350,25 @@ class PivotTree:
         # Dagli indici ritorno __X e __y
         return self.__X[meds_idxs], self.__y[meds_idxs], meds_idxs
 
+    
+
+    # selezione pivot DISCRIMINATIVI
     def choose_pivot_fast(self, idx_iter, random_state):
+        """
+        Identifies the descriptive (pivots) for each class 
+        within a specific data subset.
+
+        Parameters
+        ----------
+        idxs_iter : array_like of int
+            A list or array of integers representing the global indices of the 
+            data points to be considered in this iteration (the current subset).
+
+        Paper
+        -----
+        discriminative pivot is an instance such that it maximizes the impurity gain 
+        when partitioning w.r.t. the similarity with p−.
+        """
 
         X_pivots, y_pivots, idxs_pivots = [], [], []
 
