@@ -350,9 +350,6 @@ class PivotTree:
         # Dagli indici ritorno __X e __y
         return self.__X[meds_idxs], self.__y[meds_idxs], meds_idxs
 
-    
-
-    # selezione pivot DISCRIMINATIVI
     def choose_pivot_fast(self, idx_iter, random_state):
         """
         Identifies the descriptive (pivots) for each class 
@@ -483,7 +480,6 @@ class PivotTree:
 
 
     def fit(self, X, y):
-        # self.processPoolExecutor = ProcessPoolExecutor(self.n_jobs, initializer=init_pool, initargs=(__X,))
 
         self.__X = X
         self.__y = y
@@ -518,7 +514,8 @@ class PivotTree:
         while len(self.__queue) > 0 and nbr_curr_nodes + len(self.__queue) <= self.max_nbr_nodes:
             (idx_iter, node_depth, node) = self.__queue.pop(0)
             
-            #identify medoids
+
+            # --- Selezione pivots RAPPRESENTATIVI (medoids) -----
 
             X_medoids, y_medoids, idxs_medoids = self.find_medoids(idx_iter)
 
@@ -560,7 +557,7 @@ class PivotTree:
                 raise Exception('Unknown model %s' % self.model_type)
 
             
-            #identify discriminative pivots
+            # --- Selezione pivots DISCRIMINATIVI  -----
 
             X_prots, y_prots, idxs_pivots = self.choose_pivot_fast(idx_iter, random_state = self.random_state)
 
