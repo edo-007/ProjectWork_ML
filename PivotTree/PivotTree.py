@@ -524,34 +524,17 @@ class PivotTree:
 
             nbr_samples = len(idx_iter)
 
-            if self._should_stop(idx_iter, nbr_curr_nodes, len(self.__queue), node_depth):
+            if self._should_stop(idx_iter, nbr_curr_nodes, node_depth):
                 self._make_leaf(node)
                 nbr_curr_nodes += 1
                 continue
 
+            # --- Selezione modello -----
+            clf = self._get_selected_model()
+
             # --- Selezione pivots RAPPRESENTATIVI (medoids) -----
             X_medoids, y_medoids, idxs_medoids = self.find_medoids(idx_iter)
-
             node.set_descriptive_pivots(X_medoids, y_medoids, idxs_medoids)
-
-
-            if self.model_type == 'clf':
-                clf = DecisionTreeClassifier(
-                    max_depth=1,
-                    min_samples_leaf=self.min_samples_leaf,
-                    min_samples_split=self.min_samples_split,
-                    random_state=self.random_state,
-                )
-            elif self.model_type == 'reg':
-                clf = DecisionTreeRegressor(
-                    max_depth=1,
-                    min_samples_leaf=self.min_samples_leaf,
-                    min_samples_split=self.min_samples_split,
-                    random_state=self.random_state,
-                )
-            else:
-                raise Exception('Unknown model %s' % self.model_type)
-
             
             # --- Selezione pivots DISCRIMINATIVI  -----
             X_prots, y_prots, idxs_pivots = self.choose_pivot_fast(idx_iter, random_state = self.random_state)
@@ -688,7 +671,25 @@ class PivotTree:
           self.rules_s_ = self._rules2str()
 
 
-    def _should_stop(self, idx_iter, nbr_curr_nodes, queue_len, node_depth):
+    def _get_selected_model(self):
+        if self.model_type == 'clf':
+            return DecisionTreeClassifier(
+                max_depth=1,
+                min_samples_leaf=self.min_samples_leaf,
+                min_samples_split=self.min_samples_split,
+                random_state=self.random_state,
+            )
+        elif self.model_type == 'reg':
+            return DecisionTreeRegressor(
+                max_depth=1,
+                min_samples_leaf=self.min_samples_leaf,
+                min_samples_split=self.min_samples_split,
+                random_state=self.random_state,
+            )
+        else: raise Exception('Unknown model %s' % self.model_type)
+
+
+    def _should_stop(self, idx_iter, nbr_curr_nodes, node_depth):
         """
         Check se il nodo corrente deve diventare una foglia.
 
@@ -703,6 +704,7 @@ class PivotTree:
             bool: True se il nodo deve diventare una foglia, False altrimenti.
         """
         nbr_samples = len(idx_iter)
+        queue_len = len(self.__queue)
 
         # 1. Purezza
         if len(np.unique(self.__y[idx_iter])) == 1:
