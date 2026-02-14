@@ -188,7 +188,13 @@ class PivotTreeNode:
 
 
         self.pivot_used = pivot_used
-        
+
+
+    def set_descriptive_pivots(self, X,y,idsx):
+        self.X_pivot_descriptive = X
+        self.y_pivot_descriptive = y
+        self.descriptive_pivot_indexes = idsx
+        self.descriptive_pivot_names = ['node_id: ' + str(self.node_id) + ' medoid: ' + str(x) for x in (self.descriptive_pivot_indexes)] #name medoids
         
 
 class PivotTree:
@@ -511,26 +517,25 @@ class PivotTree:
         self.con_indexes = np.array([i for i in range(n_features) if not self.is_categorical_feature[i]])
         self.cat_indexes = np.array([i for i in range(n_features) if self.is_categorical_feature[i]])
 
-        while len(self.__queue) > 0 and nbr_curr_nodes + len(self.__queue) <= self.max_nbr_nodes:
-            (idx_iter, node_depth, node) = self.__queue.pop(0)
-            
+        while len(self.__queue) > 0:
+            # check on the numbers of nodes
+            if nbr_curr_nodes + len(self.__queue) > self.max_nbr_nodes:
+                break
+
+            idx_iter, node_depth, node = self.__queue.pop(0)
+
+            nbr_samples = len(idx_iter)
 
             # --- Selezione pivots RAPPRESENTATIVI (medoids) -----
 
             X_medoids, y_medoids, idxs_medoids = self.find_medoids(idx_iter)
 
-            node.X_pivot_descriptive = X_medoids
-            node.y_pivot_descriptive = y_medoids
-            node.descriptive_pivot_indexes = idxs_medoids
-            node.descriptive_pivot_names = ['node_id: ' + str(node.node_id) + ' medoid: ' + str(x) for x in (idxs_medoids)] #name medoids
-
-
+            node.set_descriptive_pivots(X_medoids, y_medoids, idxs_medoids)
             if len(np.unique(self.__y[idx_iter])) == 1:
-              self._make_leaf(node)
-              nbr_curr_nodes += 1
-              continue
+                self._make_leaf(node)
+                nbr_curr_nodes += 1
+                continue
 
-            nbr_samples = len(idx_iter)
 
             if nbr_curr_nodes + len(self.__queue) + 1 >= self.max_nbr_nodes \
                     or nbr_samples < self.min_samples_split \
@@ -590,7 +595,7 @@ class PivotTree:
 
                 )
 
-                obl_fitting = olq_clf.fit(X_reduced, self.__y[idx_iter]) #fit oblique tree
+                # obl_fitting = olq_clf.fit(X_reduced, self.__y[idx_iter]) #fit oblique tree
 
                                                           
                 if olq_clf.oblq_clf != None:
