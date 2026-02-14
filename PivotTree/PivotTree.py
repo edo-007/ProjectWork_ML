@@ -519,30 +519,21 @@ class PivotTree:
 
         while len(self.__queue) > 0:
             # check on the numbers of nodes
-            if nbr_curr_nodes + len(self.__queue) > self.max_nbr_nodes:
-                break
 
             idx_iter, node_depth, node = self.__queue.pop(0)
 
             nbr_samples = len(idx_iter)
 
-            # --- Selezione pivots RAPPRESENTATIVI (medoids) -----
+            if self._should_stop(idx_iter, nbr_curr_nodes, len(self.__queue), node_depth):
+                self._make_leaf(node)
+                nbr_curr_nodes += 1
+                continue
 
+            # --- Selezione pivots RAPPRESENTATIVI (medoids) -----
             X_medoids, y_medoids, idxs_medoids = self.find_medoids(idx_iter)
 
             node.set_descriptive_pivots(X_medoids, y_medoids, idxs_medoids)
-            if len(np.unique(self.__y[idx_iter])) == 1:
-                self._make_leaf(node)
-                nbr_curr_nodes += 1
-                continue
 
-
-            if nbr_curr_nodes + len(self.__queue) + 1 >= self.max_nbr_nodes \
-                    or nbr_samples < self.min_samples_split \
-                    or node_depth >= self.max_depth:
-                self._make_leaf(node)
-                nbr_curr_nodes += 1
-                continue
 
             if self.model_type == 'clf':
                 clf = DecisionTreeClassifier(
@@ -563,7 +554,6 @@ class PivotTree:
 
             
             # --- Selezione pivots DISCRIMINATIVI  -----
-
             X_prots, y_prots, idxs_pivots = self.choose_pivot_fast(idx_iter, random_state = self.random_state)
 
             if len(X_prots) == 0 and len(X_medoids) == 0:
@@ -696,6 +686,35 @@ class PivotTree:
           self.rules_ = self._get_rules()
           self.rules_ = self._compact_rules()
           self.rules_s_ = self._rules2str()
+
+
+    def _should_stop(self, idx_iter, nbr_curr_nodes, queue_len, node_depth):
+        """
+        Check se il nodo corrente deve diventare una foglia.
+
+        Condizioni di arresto
+        1. **Purezza**: Se tutti i campioni appartengono alla stessa classe.
+        2. **Risorse**: Se aggiungere nuovi nodi supererebbe il numero massimo consentito (max_nbr_nodes).
+        3. **Dimensione**: Se il numero di campioni nel nodo è inferiore al minimo richiesto per uno split (min_samples_split).
+        4. **Profondità**: Se la profondità attuale ha raggiunto o superato la massima consentita (max_depth).
+
+        Return
+        -------
+            bool: True se il nodo deve diventare una foglia, False altrimenti.
+        """
+        nbr_samples = len(idx_iter)
+
+        # 1. Purezza
+        if len(np.unique(self.__y[idx_iter])) == 1:
+            return True
+
+        # 2,3,4. Constraints Check
+        if (nbr_curr_nodes + queue_len + 1) >= self.max_nbr_nodes \
+                or nbr_samples < self.min_samples_split \
+                or node_depth >= self.max_depth:
+            return True
+        return False
+
 
 
     def predict(self, X, get_leaf=False, get_rule=False):
