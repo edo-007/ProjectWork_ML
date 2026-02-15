@@ -1,5 +1,6 @@
 from RuleTree import *
 
+
 # import kmedoids
 import random
 import math
@@ -19,16 +20,15 @@ def pcolor(obj, title="Output", color=Back.GREEN):
     """
     
     # Imposta il colore e lo stile per il titolo
-    print(color + Style.BRIGHT + f"--- {title} ---" + Style.NORMAL)
+    if title != "":
+        print(color + Style.BRIGHT + f"--- {title} ---" + Style.NORMAL)
+    else: print(color)
     if isinstance(obj, np.ndarray) and obj.ndim > 1:
         print(obj)
     else:
         print(obj)
 
     print(Style.RESET_ALL)
-
-
-
 
 def pariwise_computation(X, X_pivots, metric):
   start_time = time.process_time()
@@ -91,7 +91,7 @@ class RandomRuleStumpForest:
 
     def fit(self, X,y):
 
-        print("FIT")
+        pcolor("Fitting RandomRuleStumpForest...", title="")
 
         random_sample_seed = self.random_state
         estimators = {}
@@ -254,7 +254,18 @@ class PivotTree:
         self.verbose = verbose
         self.pairwise_metric = pairwise_metric
         self.distance_matrix = distance_matrix
+
+        # Serve a determinare se, durante la fase di selezione dei pivot discriminativi, 
+        # l'algoritmo debba cercare separazioni semplici basate su una singola feature 
+        # (assi paralleli) o separazioni più complesse basate su combinazioni di feature (split obliqui).
+        #
+        # = None (default): L'algoritmo usa decision stump classici (una feature alla volta) 
+        # per trovare i pivot.
+        #
+        # = Integer: Viene passato come parametro `max_oblique_features` alle classi RandomRuleStumpForest
+        # o RuleTree, attivando la ricerca di split obliqui che combinano più feature 
         self.pivot_oblique_choice_features = pivot_oblique_choice_features
+
         self.approximation = approximation
 
         self.n_estimators = n_estimators
@@ -398,7 +409,6 @@ class PivotTree:
             # check on the numbers of nodes
 
             idx_iter, node_depth, node = self.__queue.pop(0)
-
             nbr_samples = len(idx_iter)
 
             if self._should_stop(idx_iter, nbr_curr_nodes, node_depth):
@@ -413,19 +423,18 @@ class PivotTree:
             X_medoids, y_medoids, idxs_medoids = self.find_medoids(idx_iter)
             node.set_descriptive_pivots(X_medoids, y_medoids, idxs_medoids)
             
-            # --- Selezione pivots DISCRIMINATIVI  -----
-            X_prots, y_prots, idxs_pivots = self.choose_pivot_fast(idx_iter, random_state = self.random_state)
+            # --- Selezione pivots DISCRIMINATIVI  ---------------
+            X_prots, y_prots, idxs_pivots = self.choose_pivot_fast(idx_iter, self.random_state)
 
             if len(X_prots) == 0 and len(X_medoids) == 0:
               self._make_leaf(node)
               nbr_curr_nodes +=1
               continue
 
-            # `self.pivot_oblique_choice_features`
-            # Determina se, per trovare i pivot migliori, l'algoritmo debba usare semplici decision stump 
-            # (parallel axis) o tentare split obliqui più complessi.
-            if self.pivot_oblique_choice_features is None and len(X_prots) > 0:
-                X_prots, y_prots , idxs_pivots = np.concatenate(X_prots), np.concatenate(y_prots), np.concatenate(idxs_pivots)
+            # if self.pivot_oblique_choice_features is None and len(X_prots) > 0:
+            #     X_prots = np.concatenate(X_prots)
+            #     y_prots = np.concatenate(y_prots)
+            #     idxs_pivots = np.concatenate(idxs_pivots)
 
             node.set_discriminatve_pivots(X_prots, y_prots, idxs_pivots)
 
@@ -654,10 +663,10 @@ class PivotTree:
                 idxs_pivots.append(np.array([idx_reference[feat]]))
 
             else:
-                pca_feat = clf.oblq_clf.tree_.feature[0]
+                # pca_feat = clf.oblq_clf.tree_.feature[0]
                 feat_list = np.where(clf.u_weights != 0)[0].tolist()
 
-                coef = clf.householder_matrix[:, pca_feat][feat_list].tolist()
+                # coef = clf.householder_matrix[:, pca_feat][feat_list].tolist()
 
                 X_prot, y_prot = self.__X[idx_reference[feat_list]], self.__y[idx_reference[feat_list]]
                 
@@ -665,17 +674,17 @@ class PivotTree:
                 y_pivots.append(y_prot)
                 idxs_pivots.append(idx_reference[feat_list])
 
-        if len(X_pivots) == 0: #if no pivots extracted
+        if len(X_pivots) == 0: # if no pivots extracted
             return X_pivots, y_pivots, idxs_pivots
 
-        if self.pivot_oblique_choice_features is not None:
-            X_pivots = list(np.concatenate(X_pivots))
-            y_pivots = list(np.concatenate(y_pivots))
-            idxs_pivots = list(np.concatenate(idxs_pivots))
+        return np.concatenate(X_pivots), np.concatenate(y_pivots), np.concatenate(idxs_pivots)
 
-        return X_pivots, y_pivots, idxs_pivots
+
 
     def _get_selected_model(self):
+        """
+        Select the required model base in self.model_type parameter 
+        """
         if self.model_type == 'clf':
             return DecisionTreeClassifier(
                 max_depth=1,

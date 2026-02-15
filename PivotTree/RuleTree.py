@@ -346,6 +346,7 @@ class RuleTree:
 
             is_oblique = False
             if self.allow_oblique_splits:
+                # print(self.max_oblique_features)
                 olq_clf = ObliqueHouseHolderSplit(
                     max_oblique_features=self.max_oblique_features,
                     min_samples_leaf=self.min_samples_leaf,
