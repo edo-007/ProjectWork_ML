@@ -7,11 +7,11 @@ import math
 import time
 
 # from scipy.sparse import csc_matrix
-
-
 import numpy as np
 from colorama import Back, Style 
 from sklearn.metrics import pairwise_distances
+
+from distance_methods import NaivePairwiseDistance, LazyPairwiseDistance
 
 def pcolor(obj, title="Output", color=Back.GREEN):
     """
@@ -59,22 +59,50 @@ class RandomRuleStumpForest:
         La profondità massima di ogni albero candidato. 
         Solitamente 1 per creare dei "Decision Stumps".
 
-    max_features : int, default=100
-        Il numero di feature da considerare quando si cerca la migliore scissione 
-        per ogni candidato. Ogni iterazione selezionerà un sottoinsieme casuale 
-        di queste dimensioni.
+    max_nbr_nodes : int, default=32
+        Il numero massimo di nodi consentiti nell'albero. 
+        Utilizzato per limitare la complessità dell'albero.
+
+    min_samples_leaf : int, default=3
+        Il numero minimo di campioni richiesti per essere in un nodo foglia.
+
+    min_samples_split : int, default=5
+        Il numero minimo di campioni richiesti per dividere un nodo interno.
+
+    model_type : str, default='clf'
+        Il tipo di modello da utilizzare, 'clf'/'reg' 
+
+    allow_oblique_splits : bool, default=False
+        Se True, consente l'uso di split obliqui (combinazioni lineari di feature).
+
+    force_oblique_splits : bool, default=False
+        Se True, forza l'uso di split obliqui anche se non migliorano la purezza rispetto agli split paralleli agli assi.
+
+    max_oblique_features : int, default=2
+        Il numero massimo di feature da utilizzare in uno split obliquo.
+
+    prune_tree : bool, default=True
+        Se True, esegue il pruning dell'albero dopo la costruzione per ridurre l'overfitting.
+
+    random_state : int, RandomState instance o None, default=None
+        Controlla la casualità del bootstrap dei campioni e della selezione delle feature.
+        Passare un int per risultati riproducibili attraverso diverse chiamate.
+
+    verbose : bool, default=False
+        Se True, stampa messaggi di log durante l'esecuzione.
 
     bootstrap : bool, default=False
         Se True, ogni albero candidato viene addestrato su un campione con 
         ripetizione (bootstrap) del dataset originale. Se False, viene usato 
         l'intero set di righe.
 
+    max_features : int, default=100
+        Il numero di feature da considerare quando si cerca la migliore scissione 
+        per ogni candidato. Ogni iterazione selezionerà un sottoinsieme casuale 
+        di queste dimensioni.
+
     max_samples : int, default=100
         Il numero di campioni da estrarre se `bootstrap` è True.
-
-    random_state : int, RandomState instance o None, default=None
-        Controlla la casualità del bootstrap dei campioni e della selezione delle feature.
-        Passare un int per risultati riproducibili attraverso diverse chiamate.
 
     save_trees : bool, default=False
         Se True, conserva tutti gli stimatori generati in una lista `estimators_`.
@@ -93,8 +121,6 @@ class RandomRuleStumpForest:
     estimators_ : list of RuleTree
         La lista di tutti gli alberi generati. Popolata solo se `save_trees=True`.
     """
-
-
 
     def __init__(
             self,
@@ -149,8 +175,8 @@ class RandomRuleStumpForest:
 
         random_sample_seed = self.random_state
         estimators = {}
-        best_id, best_estimator, best_impurity, best_random_columns = None, None, np.inf, None
-        sub_matrix = None
+        _, best_estimator, best_impurity, best_random_columns = None, None, np.inf, None
+        # sub_matrix = None
 
         for id in range(self.n_estimators):
 
@@ -197,16 +223,10 @@ class RandomRuleStumpForest:
                 if self.save_trees:
                     estimators[id] = rt
 
-            else:
-                continue
+            else: continue
 
         self.best_estimator_ = best_estimator
         self.best_random_columns_ = best_random_columns
-
-
-
-
-
 
 class PivotTreeNode:
 
@@ -256,7 +276,6 @@ class PivotTreeNode:
         self.discriminative_pivot_indexes = idsx
         self.discriminative_pivot_names = ['node_id: ' + str(self.node_id) + ' medoid: ' + str(x) for x in (self.discriminative_pivot_indexes)] #name medoids
 
-
 class PivotTree:
 
     def __init__(
@@ -283,7 +302,7 @@ class PivotTree:
             pivot_oblique_choice_features = None, #fit a split to extract discriminative pivots from each class
 
             approximation: bool = True,  #set if must use an approximation random strategy
-            n_estimators: int = 50, #used only in case of approximation
+            n_estimators: int = 50, # used only in case of approximation
             bootstrap: bool = False,
             max_samples_approximation: int = 100,
 
@@ -353,10 +372,6 @@ class PivotTree:
           node.is_leaf = True
           self.labels_[node.idx] = leaf_labels
 
-
-
-    # Il medoide rappresenta l'esempio più tipico dei una determinata classe.
-    # Selezione pivots DESCRITTIVI
     def find_medoids(self, idxs_iter):
         """
         Identifies the representative medoids (pivots) for each class 
@@ -396,6 +411,7 @@ class PivotTree:
         all the other instances described by the same node and belonging to the 
         same class.
         """
+        # print(idxs_iter)
 
         idxs_iter = np.asarray(idxs_iter)
 
@@ -417,9 +433,7 @@ class PivotTree:
             # Cella [i,j]: distanza tra il campione i e il campione j, entrambi appartenenti alla stessa classe.
             # Scopo: trovare il medoide, ovvero il punto che minimizza la somma delle distanze
             #        verso tutti gli altri punti della stessa classe (il punto più "centrale").
-            class_sub_matrix = self.distance_matrix[
-                np.ix_(idxs_class_global, idxs_class_global)
-            ]
+            class_sub_matrix = self.distance_matrix[idxs_class_global, idxs_class_global]
             # Find index that minimize the distance in idxs_class_global (the medoid)
             local_min_idx = np.argmin(class_sub_matrix.sum())  
 
@@ -443,9 +457,11 @@ class PivotTree:
             # Creazione della matrice delle distanze completa.
             # Forma: (N, N) dove N = numero totale di campioni nel dataset.
             # Cella [i,j]: distanza tra il campione i e il campione j calcolata con self.pairwise_metric.
-            # Matrice simmetrica (dist[i,j] == dist[j,i]), diagonale nulla (dist[i,i] == 0).
+            # Matrice simmetrica a diagonale nulla.
             # Questa matrice viene riutilizzata durante tutto il fit per evitare ricalcoli.
-            self.distance_matrix = pairwise_distances(self.__X, metric = self.pairwise_metric)
+            # self.distance_matrix = pairwise_distances(self.__X, metric = self.pairwise_metric)
+            # self.distance_matrix = NaivePairwiseDistance(self.__X, metric=self.pairwise_metric)
+            self.distance_matrix = LazyPairwiseDistance(self.__X, metric=self.pairwise_metric)
         else: pass
 
         n_idx, n_features = X.shape
@@ -497,7 +513,8 @@ class PivotTree:
 
             node.set_discriminatve_pivots(X_prots, y_prots, idxs_pivots)
 
-            overall_prototypes_idxs = (np.concatenate([idxs_pivots, idxs_medoids])).astype(int)
+            all_type_pivots = (np.concatenate([idxs_pivots, idxs_medoids])).astype(int)
+
             # @matrix_explanation (fit)
             # Forma: (num_campioni_nodo, num_pivot_totali) — matrice RETTANGOLARE.
             # Righe: tutti i campioni nel nodo corrente (idx_iter, tutte le classi).
@@ -506,7 +523,8 @@ class PivotTree:
             # Scopo: questo è lo SPAZIO DELLE FEATURE RIDOTTO su cui viene addestrato
             #        il DecisionTreeClassifier per decidere lo split del nodo del PivotTree.
             #        Ogni pivot diventa una "feature" e il suo valore è la distanza dal campione.
-            X_reduced = (self.distance_matrix[: , overall_prototypes_idxs])[idx_iter]
+            # X_reduced = (self.distance_matrix[np.ix_(idx_iter, all_type_pivots)])
+            X_reduced = self.distance_matrix[idx_iter, all_type_pivots]
 
             clf.fit(X_reduced, self.__y[idx_iter]) # fit decision tree
             labels = clf.apply(X_reduced)
@@ -519,14 +537,10 @@ class PivotTree:
                     min_samples_split=self.min_samples_split,
                     random_state=self.random_state,
 
-                )
-
-                # obl_fitting = olq_clf.fit(X_reduced, self.__y[idx_iter]) #fit oblique tree
-
-                                                          
-                if olq_clf.oblq_clf != None:
+                ) # obl_fitting = olq_clf.fit(X_reduced, self.__y[idx_iter]) #fit oblique tree
+                if olq_clf.oblq_clf is not None:
                   #if oblq_clf is not NONE, meaning we have successfully done the split,
-                  #then perform the comparison with the splits, otherwise use the decision tree split
+                  # then perform the comparison with the splits, otherwise use the decision tree split
 
                   labels_ob = olq_clf.apply(X_reduced)
 
@@ -552,7 +566,6 @@ class PivotTree:
                       is_oblique = True
 
             labels = clf.apply(X_reduced)
-            y_pred = clf.predict(X_reduced)
 
             if len(np.unique(labels)) == 1:
                 print('Unique labels found')
@@ -608,6 +621,8 @@ class PivotTree:
             self.__queue.append((idx_all_r, node_depth + 1, node_r))
 
 
+        print(self.distance_matrix.get_usage_stats())
+
         if self.prune_tree:
             self._prune_tree()
 
@@ -615,13 +630,14 @@ class PivotTree:
 
         self.label_encoder_ = LabelEncoder()
         if self.model_type == 'clf':
-                self.labels_ = self.label_encoder_.fit_transform(self.labels_)
+            self.labels_ = self.label_encoder_.fit_transform(self.labels_)
 
         if len(self._node_dict) > 1:
-          self.rules_to_tree_print_ = self._get_rules_to_print_tree()
-          self.rules_ = self._get_rules()
-          self.rules_ = self._compact_rules()
-          self.rules_s_ = self._rules2str()
+            self.rules_to_tree_print_ = self._get_rules_to_print_tree()
+            self.rules_ = self._get_rules()
+            self.rules_ = self._compact_rules()
+            self.rules_s_ = self._rules2str()
+
 
     def choose_pivot_fast(self, idx_iter, random_state):
         """
@@ -657,7 +673,7 @@ class PivotTree:
             # Cella [i,j]: distanza tra il campione i (qualsiasi classe) e il candidato pivot j (classe corrente).
             # Scopo: viene passata a un decision stump che sceglie la COLONNA (= candidato pivot)
             #        che meglio separa la classe corrente dalle altre, basandosi sulla distanza.
-            sub_matrix_class = (self.distance_matrix[: , idxs_candidate_pivots])[idx_iter]
+            sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
 
             force_axis = False
 
@@ -684,7 +700,7 @@ class PivotTree:
                     # Stessa struttura della sub_matrix_class originale, ma con idxs_candidate_pivots
                     # ristretto al sottoinsieme di colonne selezionato dalla RandomRuleStumpForest.
                     # Forma: (num_campioni_nodo, num_colonne_selezionate) — matrice RETTANGOLARE ridotta.
-                    sub_matrix_class = (self.distance_matrix[: , idxs_candidate_pivots])[idx_iter]
+                    sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
                 
                 else:
                     model_obl = RuleTree(max_depth=1, random_state = random_state,
@@ -720,7 +736,7 @@ class PivotTree:
                     # Stessa struttura della sub_matrix_class originale, ma con idxs_candidate_pivots
                     # ristretto al sottoinsieme di colonne selezionato dalla RandomRuleStumpForest.
                     # Forma: (num_campioni_nodo, num_colonne_selezionate) — matrice RETTANGOLARE ridotta.
-                    sub_matrix_class = (self.distance_matrix[: , idxs_candidate_pivots])[idx_iter]
+                    sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
             
 
                 else:
@@ -809,12 +825,14 @@ class PivotTree:
 
         # 1. Purezza
         if len(np.unique(self.__y[idx_iter])) == 1:
+            print("STOP per purezza")
             return True
 
         # 2,3,4. Constraints Check
         if (nbr_curr_nodes + queue_len + 1) >= self.max_nbr_nodes \
                 or nbr_samples < self.min_samples_split \
                 or node_depth >= self.max_depth:
+            print("STOP per Vincoli")
             return True
         return False
 
@@ -843,8 +861,7 @@ class PivotTree:
 
         return labels
 
-    def _predict(self, X, idx, node):
-        idx_iter = idx
+    def _predict(self, X, idx_iter, node):
 
         if node.is_leaf:
             labels = np.array([node.label] * len(idx_iter))
