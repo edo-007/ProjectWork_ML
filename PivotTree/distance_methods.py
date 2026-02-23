@@ -1,3 +1,21 @@
+"""
+Strategie di calcolo per matrici di distanza/similarità pairwise.
+
+Implementa 3 approcci con la stessa interfaccia (operator [rows, cols]):
+
+  1. NaivePairwiseDistance   – Precalcola l'intera matrice N×N in memoria. 
+                               Veloce nelle query, ma O(N²) in RAM.
+
+  2. LazyPairwiseDistance    – Non alloca nulla: calcola le distanze on-demand 
+                               ad ogni chiamata di __getitem__. RAM ~0, ma ogni 
+                               query è un ricalcolo.
+
+  3. NystromLazySimilarity   – Approssimazione di Nyström della matrice di similarità 
+                               (kernel). Seleziona m << N landmarks e usa la formula 
+                               K ≈ C · W⁻¹ · Cᵀ per approssimare il kernel completo. 
+                               RAM O(m² + N·m) nella variante eager, O(m²) nella lazy.
+"""
+
 import numpy as np
 from sklearn.metrics import pairwise_distances, pairwise_distances_argmin
 from sklearn.metrics.pairwise import rbf_kernel, linear_kernel
@@ -5,82 +23,112 @@ from sklearn.cluster import MiniBatchKMeans
 
 from abc import ABC, abstractmethod
 
+
 class AbstractPairwiseDistance(ABC):
+    """Interfaccia comune per tutte le strategie di distanza/similarità pairwise.
+    
+    Ogni sottoclasse deve implementare __getitem__(key) dove key = (rows, cols),
+    e restituire una matrice (len(rows), len(cols)) con le distanze o similarità.
+    """
+
     @abstractmethod
     def __getitem__(self, key) -> np.ndarray:
         pass
-        
 
 class NaivePairwiseDistance(AbstractPairwiseDistance):
+    """Calcola e memorizza l'intera matrice delle distanze N×N al momento della creazione.
+    
+    Le query sono istantanee (semplice slicing), ma la costruzione richiede O(N²) 
+    sia in tempo che in memoria. Adatto per dataset piccoli (N < ~5000).
+    """
 
     def __init__(self, X, metric='euclidean'):
+        """Precalcola la matrice completa delle distanze.
+        
+        :param X:      Dataset di input, shape (N, D)
+        :param metric: Metrica sklearn (es. 'euclidean', 'manhattan', 'cosine')
+        """
         self.distance_matrix = pairwise_distances(X, metric=metric)
-        self.shape = (X.shape[0], X.shape[0])  # Per sembrare una matrice NxN
+        self.shape = (X.shape[0], X.shape[0])
 
     def __getitem__(self, key):
+        """Restituisce la sotto-matrice delle distanze per le righe e colonne specificate."""
         rows, cols = key
         return self.distance_matrix[np.ix_(rows, cols)]
 
 class LazyPairwiseDistance(AbstractPairwiseDistance):
+    """Calcola le distanze on-demand, senza allocare la matrice N×N.
+    
+    Non memorizza nulla in costruzione (RAM ~0). Ad ogni chiamata di __getitem__
+    ricalcola le distanze solo per la sotto-matrice richiesta.
+    Opzionalmente tiene traccia di quali coppie (i, j) sono state calcolate.
+    """
 
     def __init__(self, X, metric='euclidean', track_usage=True):
-        """
-        :param X: Dataset input (N_samples, N_features)
-        :param metric: Metrica di distanza (es. 'euclidean', 'cosine')
-        :param track_usage: Se True, mantiene in memoria una matrice booleana NxN 
-                            degli indici calcolati. Utile per debug, costoso per RAM.
+        """Inizializza la strategia lazy.
+        
+        :param X:           Dataset di input, shape (N, D)
+        :param metric:      Metrica sklearn (es. 'euclidean', 'cosine')
+        :param track_usage: Se True, tiene una maschera booleana N×N per registrare
+                            quali coppie sono state calcolate. Utile per debug/analisi,
+                            ma occupa N² byte di RAM (es. N=10k → 100 MB).
         """
         self.X = X
         self.shape = (X.shape[0], X.shape[0])
         self.metric = metric
         self.track_usage = track_usage
 
-        # Inizializzazione condizionale della maschera
-        if self.track_usage:
-            self.visited_mask = np.zeros(self.shape, dtype=bool)
-        else:
-            self.visited_mask = None
+        self.visited_mask = np.zeros(self.shape, dtype=bool) if track_usage else None
 
     def __getitem__(self, key):
+        """Calcola e restituisce le distanze per la sotto-matrice (rows, cols).
+        
+        :param key: Tupla (rows, cols) con indici numpy o liste.
+        :return:    Matrice delle distanze, shape (len(rows), len(cols)).
+        """
         rows, cols = key
 
         subset_A = self.X[rows] 
         subset_B = self.X[cols]
 
-        # Gestione vettori 1D -> 2D (es. input singolo intero)
+        # Se l'indice è uno scalare, il risultato è 1D: lo forziamo a 2D
         if subset_A.ndim == 1: subset_A = subset_A.reshape(1, -1)
         if subset_B.ndim == 1: subset_B = subset_B.reshape(1, -1)
 
-        #  Aggiornamento maschera (se tracking attivo)
         if self.track_usage:
             self._update_visited_mask(rows, cols)
 
         return pairwise_distances(subset_A, subset_B, metric=self.metric)
 
     def _update_visited_mask(self, rows, cols):
-        """Helper interno per aggiornare la maschera booleana."""
+        """Segna nella maschera booleana le coppie (i, j) appena calcolate.
         
-        # Check per capire se stiamo usando liste/array (Fancy Indexing) o slice/int
+        Gestisce sia fancy indexing (liste/array) che slice/scalari,
+        usando np.ix_ quando entrambi gli indici sono sequenze.
+        """
         is_r_seq = not isinstance(rows, (int, np.integer, slice))
         is_c_seq = not isinstance(cols, (int, np.integer, slice))
 
         if is_r_seq and is_c_seq:
-            # Caso "Fancy Indexing Puro"-> Serve np.ix_
+            # Entrambi sono liste/array → serve np.ix_ per creare la griglia
             try:
                 r_arr = np.asanyarray(rows).flatten()
                 c_arr = np.asanyarray(cols).flatten()
                 self.visited_mask[np.ix_(r_arr, c_arr)] = True
             except Exception as e:
                 print(f"Warning mask update: {e}")
-        else: # Tutti gli altri casi (Slice-Slice, Int-Int, Misto Slice-Lista)
-            # broadcasting gestito automaticamente da numpy
+        else:
+            # Almeno uno è scalare o slice → numpy gestisce il broadcasting
             try:
                 self.visited_mask[rows, cols] = True
             except IndexError:
                  print(f"Warning: Indici fuori range nel tracking. Shape: {self.shape}")
 
-    # Metodo utility per vedere quanto abbiamo calcolato
     def get_usage_stats(self):
+        """Restituisce una stringa con la percentuale di coppie già calcolate.
+        
+        :return: es. 'Celle visitate: 1500/10000 (15.00%)'
+        """
         if not self.track_usage:
             return "Tracking disabilitato."
         
@@ -90,19 +138,47 @@ class LazyPairwiseDistance(AbstractPairwiseDistance):
         
         
 class NystromLazySimilarity(AbstractPairwiseDistance):
-    def __init__(self, X, n_components=50, selector='random', gamma=None, kernel='rbf', random_state=None):
+    """Approssimazione di Nyström per la matrice di similarità (kernel).
+    
+    Idea chiave: seleziona m << N punti "landmark" dal dataset, calcola il kernel
+    solo tra landmarks (matrice W, m×m) e tra ogni punto e i landmarks (matrice C, N×m).
+    L'intero kernel N×N viene approssimato come:
+    
+        K ≈ C · W⁻¹ · Cᵀ
+    
+    Due modalità di funzionamento:
+      - Lazy  (precompute_embeddings=False): calcola C_rows e C_cols ad ogni query.
+      - Eager (precompute_embeddings=True):  precalcola gli embedding Z (N×m) tali che
+        K ≈ Z · Zᵀ, rendendo le query un semplice prodotto matriciale.
+    
+    Complessità:
+      - Costruzione:  O(N·m) per C, O(m³) per inversione di W
+      - Query lazy:   O(|rows|·m + |cols|·m) per ogni chiamata
+      - Query eager:  O(|rows|·|cols|·m) (dot product)
+      - RAM lazy:     O(m²) (solo W e W⁻¹)
+      - RAM eager:    O(N·m) (embedding Z precalcolato)
+    """
+
+    def __init__(self, X, 
+                 n_components=50, 
+                 precompute_embeddings=False,
+                 selector='random', 
+                 gamma=None, 
+                 kernel='rbf', 
+                 random_state=None
+        ):
         """
-        Approssimazione di Nystrom per il calcolo lazy della matrice delle similarità (Kernel).
-        Matrice approssimata K ~ C * W^-1 * C.T
-        Dove:
-          - C = K(X_subset, Landmarks)
-          - W = K(Landmarks, Landmarks)
-        
-        :param X: Dataset (N, D)
-        :param n_components: Numero di landmarks da campionare
-        :param gamma: Parametro gamma per RBF (se None, default sklearn)
-        :param kernel: Tipo di kernel ('rbf', 'linear')
-        :param random_state: Seed per riproducibilità
+        :param X:                    Dataset di input, shape (N, D)
+        :param n_components:         Numero di landmarks m da selezionare (clamped a N se > N)
+        :param precompute_embeddings: Se True, precalcola Z (N×m) per query veloci via Z·Zᵀ.
+                                      Se False, calcola il kernel on-demand ad ogni query.
+        :param selector:             Strategia di selezione dei landmarks:
+                                       'random'           – campionamento casuale uniforme
+                                       'farthest_point'   – greedy: prende il punto più lontano
+                                       'kmeans_instances' – MiniBatch K-Means + istanza più vicina
+        :param gamma:                Parametro γ per il kernel RBF (None = default sklearn: 1/D)
+        :param kernel:               Tipo di kernel: 'rbf' o 'linear'
+        :param random_state:         Seed per riproducibilità
         """
         self.X = X
         self.shape = (X.shape[0], X.shape[0])
@@ -112,79 +188,92 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
 
         self.n_components = min(n_components, X.shape[0])
         if n_components > X.shape[0]:
-            print("Warning: n_components > #rows di X")
+            print("Warning: n_components > N, clamped a N")
         
-        self.landmarks = self._select_landmarks(self.selector, random_state=random_state) # Selezione casuale dei Lndmks
+        # 1. Selezione dei landmarks (m punti dal dataset)
+        self.landmarks = self._select_landmarks(self.selector, random_state=random_state)
         
-        # Calcolo W = K[Lndmks, Lndmks]
+        # 2. Kernel tra landmarks: W = K(landmarks, landmarks), shape (m, m)
         self.W = self._compute_kernel(self.landmarks, self.landmarks)
         
-        # Calcolo pseudo-inversa di W per proiezione
-        # Usa pinv per stabilità numerica (W potrebbe essere singolare)
+        # 3. Pseudo-inversa di W (pinv per stabilità se W è quasi-singolare)
         self.W_inv = np.linalg.pinv(self.W)
 
+        # 4. (Opzionale) Precalcolo degli embedding Z tali che K ≈ Z·Zᵀ
+        self.Z = self.get_embeddings() if precompute_embeddings else None
+
     def get_embeddings(self):
-        # Calcoliamo C rispetto a tutte le istanze X
-        C = self._compute_kernel(self.X, self.landmarks)
+        """Calcola gli embedding Z (N×m) tali che K ≈ Z · Zᵀ.
         
-        # Decomposizione di W 
-        evalues, evects = np.linalg.eigh(self.W)
+        Procedimento:
+          1. C = K(X, landmarks), shape (N, m)
+          2. Decomposizione spettrale di W: W = U·Λ·Uᵀ
+          3. Scarta autovalori ≈ 0 per stabilità numerica
+          4. Z = C · U · Λ^(-1/2)
         
-        # Pulizia per stabilità numerica
+        :return: Matrice Z, shape (N, m_effective) dove m_effective ≤ m
+        """
+        # Kernel tra tutti i punti e i landmarks
+        C = self._compute_kernel(self.X, self.landmarks)  # (N, m)
+        
+        # Decomposizione spettrale simmetrica di W
+        evalues, evects = np.linalg.eigh(self.W)  # Λ (m,), U (m, m)
+        
+        # Rimuovi autovalori troppo piccoli (instabilità numerica nell'inversione)
         mask = evalues > 1e-12
         evalues = evalues[mask]
-        U = evects[:, mask]
+        U = evects[:, mask]  # (m, m_eff)
         
-        # Calcolo Lambda^(-1/2) 
-        _Lambda_inv_sqrt = np.diag(1.0 / np.sqrt(evalues))
+        # Λ^(-1/2): per proiettare nello spazio delle feature del kernel
+        Lambda_inv_sqrt = np.diag(1.0 / np.sqrt(evalues))  # (m_eff, m_eff)
         
-        # 5. Calcoliamo Z = C * U * Lambda^(-1/2)
-        Z = C @ U @ _Lambda_inv_sqrt
+        # Z = C · U · Λ^(-1/2)  →  K ≈ Z · Zᵀ
+        Z = C @ U @ Lambda_inv_sqrt  # (N, m_eff)
         
-        return Z 
+        return Z
 
     def _select_landmarks(self, selector, random_state):
-
+        """Seleziona m punti rappresentativi (landmarks) dal dataset.
+        
+        :param selector:     Strategia: 'random', 'farthest_point', 'kmeans_instances'
+        :param random_state: Seed per riproducibilità
+        :return:             Array (m, D) con le coordinate dei landmarks scelti
+        """
         N = self.X.shape[0]
         rng = np.random.default_rng(random_state)
 
         if selector == "random":
-            # --- Random Point Sampling  ---
-            landmark_idx = rng.choice(X.shape[0], 
-                size=self.n_components, 
-                replace=False
-            )
+            # Campionamento casuale uniforme senza reinserimento
+            landmark_idx = rng.choice(N, size=self.n_components, replace=False)
 
         elif selector == "farthest_point":
-            # --- Farthest Point Sampling ---
-            # https://medium.com/@konyakinsergey/farthest-point-sampling-for-k-means-clustering-23a6dfc2dfb1
+            # Farthest Point Sampling (greedy):
+            # Ad ogni iterazione, aggiunge il punto che massimizza la distanza
+            # minima da tutti i landmarks già selezionati.
+            # Produce landmarks ben distribuiti nello spazio, ma è O(m·N).
+            # Ref: https://medium.com/@konyakinsergey/farthest-point-sampling-for-k-means-clustering-23a6dfc2dfb1
             
-            # Lista per salvare i landmarks (centroidi) scelti (scelgo il primo landmark in modo casuale)
             landmark_idx = np.empty(self.n_components, dtype=int)
-            landmark_idx[0] = rng.choice(N)
+            landmark_idx[0] = rng.choice(N)  # Primo landmark casuale
 
-            # Lista per tracciare la distanza minima di ogni punto dal landmark più vicino
+            # Per ogni punto, traccia la distanza dal landmark più vicino
             min_distances = np.full(N, np.inf)
             
             for i in range(1, self.n_components):
-
-                # 1. For a data point, find the Euclidean distances between that data point and every other centroid
+                # Distanza euclidea² di ogni punto dall'ultimo landmark aggiunto
                 last_added = self.X[landmark_idx[i-1]]
                 dist_to_last = np.sum((self.X - last_added)**2, axis=1)
                 
-                # 2. Save the minimum distance (the distance between a data point and its closest existing centroid) in a list
+                # Aggiorna: per ogni punto, tieni solo la distanza dal landmark PIÙ vicino
                 min_distances = np.minimum(min_distances, dist_to_last)
                 
-                # 4. After obtaining a list of minimum distances, find the maximum of these distances. 
-                # The data point with the highest minimum distance will be our new centroid
+                # Scegli il punto con la distanza minima più GRANDE (= il più lontano da tutti)
                 landmark_idx[i] = np.argmax(min_distances) 
-                # WARNING: argmax potrebbe ritornare un valore già scelto (raro).
-                # Azzerare le distanze dei landmarks già scleti in modo che non vengano ripescati
 
         elif selector == "kmeans_instances":
-            # --- MiniBatch K-Means Sampling ---
-            # Approssimazione K-Medoids tramite MiniBatch K-Means
-            # Trova i centri di gravità dei dati, poi prende le istanze (data point) reali più vicine.
+            # MiniBatch K-Means → istanze reali più vicine ai centroidi.
+            # Approssima la selezione K-Medoids: trova i centroidi astratti,
+            # poi mappa ciascuno all'istanza reale più vicina nel dataset.
             
             kmeans = MiniBatchKMeans(
                 n_clusters=self.n_components, 
@@ -194,77 +283,100 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
             )
             kmeans.fit(self.X)
             
-            # Trova l'indice dell'istanza reale più vicina a ciascun centroide astratto
+            # Mappa ogni centroide astratto → istanza reale più vicina
             landmark_idx = pairwise_distances_argmin(kmeans.cluster_centers_, self.X)
-            # Rimuovi duplicati 
+            
+            # Rimuovi eventuali duplicati (più centroidi → stessa istanza reale)
             landmark_idx = np.unique(landmark_idx)
-            # compensa con random (se non ho trovato abbastanza landmarks)
+            
+            # Se i duplicati hanno ridotto il conteggio, compensa con campionamento casuale
             if len(landmark_idx) < self.n_components:
-
                 available_idx = np.setdiff1d(np.arange(N), landmark_idx)
                 new_idx = rng.choice(available_idx, 
                                 size=self.n_components - len(landmark_idx),
                                 replace=False
                         )
                 landmark_idx = np.concatenate([landmark_idx, new_idx])
-                
 
-        else: raise ValueError(f"Kernel {self.kernel} non supportato in questa classe.")
+        else:
+            raise ValueError(f"Selector '{selector}' non supportato. Usa: 'random', 'farthest_point', 'kmeans_instances'.")
 
         return self.X[landmark_idx]
 
 
 
     def _compute_kernel(self, A, B):
-        """Wrapper per calcolare il kernel richiesto."""
+        """Calcola la matrice kernel tra due insiemi di punti.
+        
+        :param A: Primo insieme, shape (n_a, D)
+        :param B: Secondo insieme, shape (n_b, D)
+        :return:  Matrice kernel, shape (n_a, n_b)
+        :raises ValueError: Se il tipo di kernel non è supportato
+        """
         if self.kernel == 'rbf':
             return rbf_kernel(A, B, gamma=self.gamma)
         elif self.kernel == 'linear':
             return linear_kernel(A, B)
         else:
-            raise ValueError(f"Kernel {self.kernel} non supportato in questa classe.")
+            raise ValueError(f"Kernel '{self.kernel}' non supportato. Usa: 'rbf', 'linear'.")
+
 
     def __getitem__(self, key):
-        rows, cols = key
+        """Restituisce la sotto-matrice di similarità approssimata K[rows, cols].
         
+        Se precompute_embeddings=True:  K[rows, cols] = Z[rows] · Z[cols]ᵀ
+        Se precompute_embeddings=False: K[rows, cols] = C_rows · W⁻¹ · C_colsᵀ
+        
+        :param key: Tupla (rows, cols) con indici numpy o liste.
+        :return:    Matrice di similarità approssimata, shape (len(rows), len(cols)).
+        """
+        rows, cols = key
+
+        # ── Strategia Eager: dot product sugli embedding precalcolati ──
+        if self.Z is not None:
+            return self.Z[rows] @ self.Z[cols].T
+
+        # ── Strategia Lazy: calcolo on-demand via formula di Nyström ──
         subset_A = self.X[rows]
         subset_B = self.X[cols]
-        
-        # Gestione input 1D
+
         if subset_A.ndim == 1: subset_A = subset_A.reshape(1, -1)
         if subset_B.ndim == 1: subset_B = subset_B.reshape(1, -1)
-        
-        # Nystrom Formula: K_approx(A, B) = K(A, L) * W^-1 * K(B, L)^T
-        
-        # C_rows = K(subset_A, landmarks)
+
+        # C_rows = K(subset_A, landmarks)  → shape (|rows|, m)
         C_rows = self._compute_kernel(subset_A, self.landmarks)
-        
-        # C_cols = K(subset_B, landmarks)
-        # Nota: in realtà servirebbe K(landmarks, subset_B) se seguissimo A * W^-1 * B, 
-        # ma dato che il kernel è simmetrico K(B, L) = K(L, B).T
-        # Nella formula finale: C_rows (N_A x m) @ W_inv (m x m) @ C_cols.T (m x N_B) -> (N_A x N_B)
+        # C_cols = K(subset_B, landmarks)  → shape (|cols|, m)
+        # NB: il kernel è simmetrico, quindi K(B, L) = K(L, B)ᵀ
         C_cols = self._compute_kernel(subset_B, self.landmarks)
         
+        # Formula Nyström: K_approx = C_rows · W⁻¹ · C_colsᵀ  → shape (|rows|, |cols|)
         return (C_rows @ self.W_inv) @ C_cols.T
-
         
 
-############################### Benchmarking ######################################################################
+# ═══════════════════════════════════════════════════════════════════════
+# Utilità di benchmarking (usata solo se il file viene eseguito direttamente)
+# ═══════════════════════════════════════════════════════════════════════
 
 import tracemalloc
 
 def measure_memory(cls_factory, label):
+    """Misura la memoria allocata dalla creazione di un oggetto.
+    
+    Usa tracemalloc per confrontare due snapshot (prima e dopo la creazione)
+    e calcola la differenza netta in MB.
+    
+    :param cls_factory: Funzione senza argomenti che crea l'oggetto da misurare.
+    :param label:       Etichetta da stampare nel report.
+    :return:            L'oggetto creato.
+    """
     tracemalloc.start()
     
     snapshot1 = tracemalloc.take_snapshot()
-    obj = cls_factory() # Creazione dell'oggetto
+    obj = cls_factory()
     snapshot2 = tracemalloc.take_snapshot()
     
-    # Calcolo differenza
     current, peak = tracemalloc.get_traced_memory()
     stats = snapshot2.compare_to(snapshot1, 'lineno')
-    
-    # Somma totale della memoria allocata specificamente da questa operazione
     diff_size = sum(stat.size_diff for stat in stats)
     
     print(f"[{label}]")
@@ -300,19 +412,4 @@ if __name__ == "__main__":
 
     # Test Nystrom (Dovrebbe occupare poco: ~ m^2 + m*features)
     measure_memory(lambda: NystromLazySimilarity(X, n_components=100), "NYSTROM Approx")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
