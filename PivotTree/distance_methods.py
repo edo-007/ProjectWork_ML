@@ -4,16 +4,16 @@ Strategie di calcolo per matrici di distanza/similarità pairwise.
 Implementa 3 approcci con la stessa interfaccia (operator [rows, cols]):
 
   1. NaivePairwiseDistance   – Precalcola l'intera matrice N×N in memoria. 
-                               Veloce nelle query, ma O(N²) in RAM.
+                               Veloce nelle query, ma O(N²) in MEM.
 
   2. LazyPairwiseDistance    – Non alloca nulla: calcola le distanze on-demand 
-                               ad ogni chiamata di __getitem__. RAM ~0, ma ogni 
+                               ad ogni chiamata di __getitem__. MEM ~0, ma ogni 
                                query è un ricalcolo.
 
   3. NystromLazySimilarity   – Approssimazione di Nyström della matrice di similarità 
                                (kernel). Seleziona m << N landmarks e usa la formula 
                                K ≈ C · W⁻¹ · Cᵀ per approssimare il kernel completo. 
-                               RAM O(m² + N·m) nella variante eager, O(m²) nella lazy.
+                               MEM O(m² + Nm) nella variante eager, O(m²) nella lazy.
 """
 
 import numpy as np
@@ -34,6 +34,10 @@ class AbstractPairwiseDistance(ABC):
     @abstractmethod
     def __getitem__(self, key) -> np.ndarray:
         pass
+
+    def get_usage_stats(self):
+        """Restituisce statistiche sull'utilizzo. Default: tracking non supportato."""
+        return "Tracking non supportato per questa strategia."
 
 class NaivePairwiseDistance(AbstractPairwiseDistance):
     """Calcola e memorizza l'intera matrice delle distanze N×N al momento della creazione.
@@ -91,7 +95,7 @@ class LazyPairwiseDistance(AbstractPairwiseDistance):
         subset_A = self.X[rows] 
         subset_B = self.X[cols]
 
-        # Se l'indice è uno scalare, il risultato è 1D: lo forziamo a 2D
+        # Forzo il risultato a 2D (quindi anche quando l'indice è uno scalare)
         if subset_A.ndim == 1: subset_A = subset_A.reshape(1, -1)
         if subset_B.ndim == 1: subset_B = subset_B.reshape(1, -1)
 
@@ -141,7 +145,7 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
     """Approssimazione di Nyström per la matrice di similarità (kernel).
     
     Idea chiave: seleziona m << N punti "landmark" dal dataset, calcola il kernel
-    solo tra landmarks (matrice W, m×m) e tra ogni punto e i landmarks (matrice C, N×m).
+    solo tra landmarks (matrice W, m×m) e tra ogni punto e i landmarks (mat. C, N×m).
     L'intero kernel N×N viene approssimato come:
     
         K ≈ C · W⁻¹ · Cᵀ
@@ -205,10 +209,10 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
     def get_embeddings(self):
         """Calcola gli embedding Z (N×m) tali che K ≈ Z · Zᵀ.
         
-        Procedimento:
+        Steps:
           1. C = K(X, landmarks), shape (N, m)
           2. Decomposizione spettrale di W: W = U·Λ·Uᵀ
-          3. Scarta autovalori ≈ 0 per stabilità numerica
+          3. Scarta autovalori ≈ 0 (stabilità numerica)
           4. Z = C · U · Λ^(-1/2)
         
         :return: Matrice Z, shape (N, m_effective) dove m_effective ≤ m
@@ -217,9 +221,10 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
         C = self._compute_kernel(self.X, self.landmarks)  # (N, m)
         
         # Decomposizione spettrale simmetrica di W
-        evalues, evects = np.linalg.eigh(self.W)  # Λ (m,), U (m, m)
+        # Λ(m,)   U(m,m)
+        evalues, evects = np.linalg.eigh(self.W)  
         
-        # Rimuovi autovalori troppo piccoli (instabilità numerica nell'inversione)
+        # Rimozione autovalori troppo piccoli (instabilità numerica)
         mask = evalues > 1e-12
         evalues = evalues[mask]
         U = evects[:, mask]  # (m, m_eff)
@@ -260,14 +265,14 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
             min_distances = np.full(N, np.inf)
             
             for i in range(1, self.n_components):
-                # Distanza euclidea² di ogni punto dall'ultimo landmark aggiunto
+                # Distanza euclidea^2 di ogni punto dall'ultimo landmark aggiunto
                 last_added = self.X[landmark_idx[i-1]]
                 dist_to_last = np.sum((self.X - last_added)**2, axis=1)
                 
-                # Aggiorna: per ogni punto, tieni solo la distanza dal landmark PIÙ vicino
+                # Aggiornamento: per ogni punto, tieni solo la distanza dal landmark PIÙ vicino
                 min_distances = np.minimum(min_distances, dist_to_last)
                 
-                # Scegli il punto con la distanza minima più GRANDE (= il più lontano da tutti)
+                # Scegli il punto con la distanza minima più GRANDE (il più lontano da tutti)
                 landmark_idx[i] = np.argmax(min_distances) 
 
         elif selector == "kmeans_instances":
@@ -283,13 +288,13 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
             )
             kmeans.fit(self.X)
             
-            # Mappa ogni centroide astratto → istanza reale più vicina
+            # Mappa ogni centroide astratto → istanza più vicina
             landmark_idx = pairwise_distances_argmin(kmeans.cluster_centers_, self.X)
             
-            # Rimuovi eventuali duplicati (più centroidi → stessa istanza reale)
+            # Rimuovi eventuali duplicati 
             landmark_idx = np.unique(landmark_idx)
             
-            # Se i duplicati hanno ridotto il conteggio, compensa con campionamento casuale
+            # compensa (se necessario) con campionamento casuale
             if len(landmark_idx) < self.n_components:
                 available_idx = np.setdiff1d(np.arange(N), landmark_idx)
                 new_idx = rng.choice(available_idx, 

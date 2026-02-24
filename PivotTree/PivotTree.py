@@ -276,6 +276,19 @@ class PivotTreeNode:
         self.discriminative_pivot_indexes = idsx
         self.discriminative_pivot_names = ['node_id: ' + str(self.node_id) + ' medoid: ' + str(x) for x in (self.discriminative_pivot_indexes)] #name medoids
 
+
+    def get_overall_pivots(self):
+
+        if self.X_pivot_discriminative.size == 0: 
+            return  self.X_pivot_descriptive
+        else: 
+            # axis=0 : concatenazione sulle righe
+            return np.concatenate(
+                [self.X_pivot_discriminative, self.X_pivot_descriptive],
+                axis=0
+            )
+
+
 class PivotTree:
 
     def __init__(
@@ -825,24 +838,26 @@ class PivotTree:
 
         # 1. Purezza
         if len(np.unique(self.__y[idx_iter])) == 1:
-            print("STOP per purezza")
             return True
 
         # 2,3,4. Constraints Check
         if (nbr_curr_nodes + queue_len + 1) >= self.max_nbr_nodes \
                 or nbr_samples < self.min_samples_split \
                 or node_depth >= self.max_depth:
-            print("STOP per Vincoli")
             return True
         return False
 
     def predict(self, X, get_leaf=False, get_rule=False):
+
         idx = np.arange(X.shape[0])
+
         labels, leaves = self._predict(X, idx, self.root_)
+
         if self.model_type == 'clf':
             labels = self.label_encoder_.transform(labels)
 
         if get_leaf and get_rule:
+
             rules = list()
             for leaf_id in leaves:
                 rules.append(self.rules_s_[leaf_id])
@@ -850,6 +865,7 @@ class PivotTree:
             return labels, leaves, rules
 
         if get_rule:
+
             rules = list()
             for leaf_id in leaves:
                 rules.append(self.rules_s_[leaf_id])
@@ -864,41 +880,41 @@ class PivotTree:
     def _predict(self, X, idx_iter, node):
 
         if node.is_leaf:
-            labels = np.array([node.label] * len(idx_iter))
-            leaves = np.array([node.node_id] * len(idx_iter)).astype(int)
+            n_samples = len(idx_iter)
+            labels = np.full(n_samples, node.label)
+            leaves = np.full(n_samples, node.node_id, dtype=int)
             return labels, leaves
 
         else:
+            # classifier/split trained on the pivots in the node (associated with node's pivots)
+            overall_pivots = node.get_overall_pivots()
 
-            clf = node.clf #classifier/split trained on the pivots in the node (associated with node's pivots)
+            X_reduced = pairwise_distances(
+                X[idx_iter], 
+                overall_pivots,  
+                metric = self.pairwise_metric
+            )
 
-            X_prots = node.X_pivot_discriminative #get discriminative pivots
+            # Recupero il classificatore (DecisionStupm) allenato sui pivots del nodo corrente (`node`)
+            # -> applico a X_reduced
+            labels = node.clf.apply(X_reduced)
+            leaves = np.zeros(len(labels), dtype=int)
 
-            X_medoids = node.X_pivot_descriptive #get descriptive pivots
+            mask_l = labels == 1
+            mask_r = labels == 2
 
-            if len(X_prots) == 0:
-              overall_pivots = X_medoids
-            else:
-              overall_pivots = np.concatenate([X_prots, X_medoids])
-
-            X_reduced = pairwise_distances(X[idx_iter], overall_pivots,  metric = self.pairwise_metric)
-
-            labels = clf.apply(X_reduced)
-            leaves = np.zeros(len(labels)).astype(int)
-
-            idx_l, idx_r = np.where(labels == 1)[0], np.where(labels == 2)[0]
-            idx_all_l = idx_iter[idx_l]
-            idx_all_r = idx_iter[idx_r]
+            idx_all_l = idx_iter[mask_l]
+            idx_all_r = idx_iter[mask_r]
 
             if len(idx_all_l) > 0:
                 labels_l, leaves_l = self._predict(X, idx_all_l, node.node_l)
-                labels[idx_l] = labels_l
-                leaves[idx_l] = leaves_l
+                labels[mask_l] = labels_l
+                leaves[mask_l] = leaves_l
 
             if len(idx_all_r) > 0:
                 labels_r, leaves_r = self._predict(X, idx_all_r, node.node_r)
-                labels[idx_r] = labels_r
-                leaves[idx_r] = leaves_r
+                labels[mask_r] = labels_r
+                leaves[mask_r] = leaves_r
 
             return labels, leaves
 
