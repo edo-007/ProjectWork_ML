@@ -209,7 +209,7 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
                  n_components=50, 
                  precompute_embeddings=False,
                  selector='random', 
-                 gamma=None, 
+                 gamma='scale', 
                  kernel='rbf', 
                  random_state=None,
                  return_distance=True,
@@ -233,9 +233,17 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
         self.X = X
         self.shape = (X.shape[0], X.shape[0])
         self.selector = selector
-        self.gamma = 'scale'
         self.kernel = kernel
         self.return_distance = return_distance
+
+        # Calcolo di gamma: 'scale' → 1/(D * Var(X)), come sklearn SVC
+        if gamma == 'scale':
+            self.gamma = 1.0 / (X.shape[1] * X.var())
+        elif gamma is None:
+            # Default sklearn rbf_kernel: 1/D
+            self.gamma = 1.0 / X.shape[1]
+        else:
+            self.gamma = gamma
 
         self.n_components = min(n_components, X.shape[0])
         if n_components > X.shape[0]:
@@ -465,64 +473,4 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
             # Passaggio diretto, non devo ricalcolarli
             landmarks=self.landmarks, W_inv=self.W_inv         
         )
-
-# ═══════════════════════════════════════════════════════════════════════
-# Utilità di benchmarking (usata solo se il file viene eseguito direttamente)
-# ═══════════════════════════════════════════════════════════════════════
-
-import tracemalloc
-
-def measure_memory(cls_factory, label):
-    """Misura la memoria allocata dalla creazione di un oggetto.
-    
-    Usa tracemalloc per confrontare due snapshot (prima e dopo la creazione)
-    e calcola la differenza netta in MB.
-    
-    :param cls_factory: Funzione senza argomenti che crea l'oggetto da misurare.
-    :param label:       Etichetta da stampare nel report.
-    :return:            L'oggetto creato.
-    """
-    tracemalloc.start()
-    
-    snapshot1 = tracemalloc.take_snapshot()
-    obj = cls_factory()
-    snapshot2 = tracemalloc.take_snapshot()
-    
-    current, peak = tracemalloc.get_traced_memory()
-    stats = snapshot2.compare_to(snapshot1, 'lineno')
-    diff_size = sum(stat.size_diff for stat in stats)
-    
-    print(f"[{label}]")
-    print(f"   Memoria allocata dall'oggetto: {diff_size / 1024 / 1024:.2f} MB")
-    print(f"   Picco di memoria raggiunto:    {peak / 1024 / 1024:.2f} MB")
-    print("-" * 40)
-    
-    tracemalloc.stop()
-    return obj
-
-
-if __name__ == "__main__":
-    
-    N_SAMPLES, N_FEATURES = 10000, 10
-
-    print(f"Generazione dati: {N_SAMPLES} campioni...")
-    X = np.random.rand(N_SAMPLES, N_FEATURES)
-    
-    print("\n--- INIZIO BENCHMARK MEMORIA ---\n")
-
-    # Test Naive (Dovrebbe esplodere a ~800MB)
-    try: 
-        measure_memory(lambda: NaivePairwiseDistance(X), "NAIVE Approach")
-    except MemoryError:
-        print("[NAIVE] Errore: Memoria insufficiente per allocare la matrice!")
-
-    # Test Lazy senza Tracking (Dovrebbe essere quasi 0 MB)
-    measure_memory(lambda: LazyPairwiseDistance(X, track_usage=False), "LAZY (No Track)")
-
-    # Test Lazy con Tracking (Dovrebbe occupare circa 100MB)
-    # 10,000 * 10,000 * 1 byte (bool) = 100 MB
-    measure_memory(lambda: LazyPairwiseDistance(X, track_usage=True), "LAZY (With Track)")
-
-    # Test Nystrom (Dovrebbe occupare poco: ~ m^2 + m*features)
-    measure_memory(lambda: NystromLazySimilarity(X, n_components=100), "NYSTROM Approx")
 

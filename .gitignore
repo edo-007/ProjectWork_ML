@@ -252,6 +252,7 @@ pyrightconfig.json
 PivotTree/.venv
 PivotTree/requirements.txt
 PivotTree/runtest.py
+PivotTree/results.txt
 PivotTree/Output
 PivotTree/tests
 # @END #################
