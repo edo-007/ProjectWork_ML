@@ -470,9 +470,8 @@ class PivotTree:
             # Creazione della matrice delle distanze completa.
             # Forma: (N, N) dove N = numero totale di campioni nel dataset.
             # Cella [i,j]: distanza tra il campione i e il campione j calcolata con self.pairwise_metric.
-            # Matrice simmetrica a diagonale nulla.
+            #
             # Questa matrice viene riutilizzata durante tutto il fit per evitare ricalcoli.
-            # self.distance_matrix = pairwise_distances(self.__X, metric = self.pairwise_metric)
             # self.distance_matrix = NaivePairwiseDistance(self.__X, metric=self.pairwise_metric)
             self.distance_matrix = LazyPairwiseDistance(self.__X, metric=self.pairwise_metric)
         else: pass
@@ -851,7 +850,13 @@ class PivotTree:
 
         idx = np.arange(X.shape[0])
 
-        labels, leaves = self._predict(X, idx, self.root_)
+        # Creo una matrice di distanza/similarità per i dati di test
+        # con la STESSA parametrizzazione usata in fase di training.
+        # Per Nystrom: riusa gli stessi landmarks → stesso spazio kernel.
+        # Per Lazy/Naive: stessa metrica.
+        predict_distance_matrix = self.distance_matrix.for_new_data(X)
+
+        labels, leaves = self._predict(X, idx, self.root_, predict_distance_matrix)
 
         if self.model_type == 'clf':
             labels = self.label_encoder_.transform(labels)
@@ -877,7 +882,7 @@ class PivotTree:
 
         return labels
 
-    def _predict(self, X, idx_iter, node):
+    def _predict(self, X, idx_iter, node, predict_distance_matrix):
 
         if node.is_leaf:
             n_samples = len(idx_iter)
@@ -886,7 +891,21 @@ class PivotTree:
             return labels, leaves
 
         else:
-            # classifier/split trained on the pivots in the node (associated with node's pivots)
+            # Indici globali dei pivot (discriminativi + descrittivi) salvati durante il fit
+            all_type_pivots = np.concatenate([
+                node.discriminative_pivot_indexes, 
+                node.descriptive_pivot_indexes
+            ]).astype(int)
+
+            # Calcolo le distanze/similarità tra i campioni di test (idx_iter)
+            # e i pivot del nodo, usando la STESSA strategia del training.
+            # predict_distance_matrix opera su X_test, ma gli indici in all_type_pivots
+            # si riferiscono ai pivot originali (dal training set).
+            # Per LazyPairwiseDistance: calcola pairwise_distances(X_test[idx_iter], X_test[all_type_pivots])
+            #   → PROBLEMA: all_type_pivots sono indici nel TRAINING set, non in X_test!
+            #
+            # Soluzione: calcoliamo direttamente le distanze/similarità tra
+            # i campioni di test e le feature vectors dei pivot (già memorizzati nel nodo).
             overall_pivots = node.get_overall_pivots()
 
             X_reduced = pairwise_distances(
@@ -895,8 +914,8 @@ class PivotTree:
                 metric = self.pairwise_metric
             )
 
-            # Recupero il classificatore (DecisionStupm) allenato sui pivots del nodo corrente (`node`)
-            # -> applico a X_reduced
+            # Recupero il classificatore (Decision Stump) allenato sui pivot del nodo corrente
+            # → applico a X_reduced
             labels = node.clf.apply(X_reduced)
             leaves = np.zeros(len(labels), dtype=int)
 
@@ -907,12 +926,12 @@ class PivotTree:
             idx_all_r = idx_iter[mask_r]
 
             if len(idx_all_l) > 0:
-                labels_l, leaves_l = self._predict(X, idx_all_l, node.node_l)
+                labels_l, leaves_l = self._predict(X, idx_all_l, node.node_l, predict_distance_matrix)
                 labels[mask_l] = labels_l
                 leaves[mask_l] = leaves_l
 
             if len(idx_all_r) > 0:
-                labels_r, leaves_r = self._predict(X, idx_all_r, node.node_r)
+                labels_r, leaves_r = self._predict(X, idx_all_r, node.node_r, predict_distance_matrix)
                 labels[mask_r] = labels_r
                 leaves[mask_r] = leaves_r
 

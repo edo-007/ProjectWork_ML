@@ -1,0 +1,105 @@
+██████████████████████████████████████████████████████████████████████
+  BENCHMARK PivotTree — Accuratezza e tempo con 4 metodi
+██████████████████████████████████████████████████████████████████████
+
+======================================================================
+  BENCHMARK PivotTree — 4 metodi su dataset noti
+======================================================================
+
+  Dataset caricati: 4
+    • Iris: N=150, D=4, classi=3
+    • Wine: N=178, D=13, classi=3
+    • Breast Cancer: N=569, D=30, classi=2
+    • Digits: N=1797, D=64, classi=10
+
+======================================================================
+  Dataset: Iris  (N=150, D=4)
+======================================================================
+  N_train=105, N_test=45, Nyström m=20
+    ✓ Naive             acc=0.9333  build=0.000s  fit=0.557s  predict=0.002s
+    ✓ Lazy              acc=0.9333  build=0.000s  fit=0.562s  predict=0.002s
+    ✓ Nystrom Lazy      acc=0.3333  build=0.000s  fit=0.547s  predict=0.002s
+    ✓ Nystrom Eager     acc=0.3333  build=0.001s  fit=0.529s  predict=0.001s
+
+         Metodo  Accuracy  Build (s)  Fit (s)  Totale (s)  Predict (s)
+----------------------------------------------------------------------
+          Naive    0.9333     0.0003   0.5567      0.5570       0.0024
+           Lazy    0.9333     0.0000   0.5625      0.5625       0.0022
+   Nystrom Lazy    0.3333     0.0005   0.5473      0.5478       0.0015
+  Nystrom Eager    0.3333     0.0008   0.5292      0.5300       0.0015
+
+
+======================================================================
+  Dataset: Wine  (N=178, D=13)
+======================================================================
+  N_train=124, N_test=54, Nyström m=20
+    ✓ Naive             acc=0.6111  build=0.000s  fit=0.672s  predict=0.003s
+    ✓ Lazy              acc=0.6111  build=0.000s  fit=0.749s  predict=0.003s
+    ✓ Nystrom Lazy      acc=0.3333  build=0.000s  fit=1.935s  predict=0.000s
+    ✓ Nystrom Eager     acc=0.3333  build=0.001s  fit=1.782s  predict=0.000s
+
+         Metodo  Accuracy  Build (s)  Fit (s)  Totale (s)  Predict (s)
+----------------------------------------------------------------------
+          Naive    0.6111     0.0003   0.6721      0.6724       0.0034
+           Lazy    0.6111     0.0000   0.7492      0.7492       0.0031
+   Nystrom Lazy    0.3333     0.0004   1.9347      1.9351       0.0005
+  Nystrom Eager    0.3333     0.0008   1.7822      1.7830       0.0005
+
+
+======================================================================
+  Dataset: Breast Cancer  (N=569, D=30)
+======================================================================
+  N_train=398, N_test=171, Nyström m=59
+    ✓ Naive             acc=0.9123  build=0.002s  fit=2.228s  predict=0.004s
+    ✓ Lazy              acc=0.9123  build=0.000s  fit=2.748s  predict=0.003s
+    ✓ Nystrom Lazy      acc=0.3743  build=0.001s  fit=2.107s  predict=0.000s
+    ✓ Nystrom Eager     acc=0.3743  build=0.003s  fit=1.975s  predict=0.001s
+
+         Metodo  Accuracy  Build (s)  Fit (s)  Totale (s)  Predict (s)
+----------------------------------------------------------------------
+          Naive    0.9123     0.0015   2.2278      2.2293       0.0042
+           Lazy    0.9123     0.0000   2.7481      2.7481       0.0029
+   Nystrom Lazy    0.3743     0.0010   2.1066      2.1076       0.0005
+  Nystrom Eager    0.3743     0.0027   1.9754      1.9781       0.0005
+
+
+======================================================================
+  Dataset: Digits  (N=1797, D=64)
+======================================================================
+  N_train=1257, N_test=540, Nyström m=188
+    ✓ Naive             acc=0.2556  build=0.035s  fit=15.224s  predict=0.010s
+    ✓ Lazy              acc=0.2556  build=0.000s  fit=18.244s  predict=0.008s
+    ✓ Nystrom Lazy      acc=0.1000  build=0.014s  fit=16.997s  predict=0.003s
+    ✓ Nystrom Eager     acc=0.1000  build=0.036s  fit=15.502s  predict=0.001s
+
+         Metodo  Accuracy  Build (s)  Fit (s)  Totale (s)  Predict (s)
+----------------------------------------------------------------------
+          Naive    0.2556     0.0347  15.2236     15.2583       0.0104
+           Lazy    0.2556     0.0000  18.2443     18.2443       0.0079
+   Nystrom Lazy    0.1000     0.0135  16.9974     17.0109       0.0026
+  Nystrom Eager    0.1000     0.0355  15.5020     15.5375       0.0010
+
+
+======================================================================
+  RIEPILOGO FINALE
+======================================================================
+
+        Dataset     N  Acc Naive  Acc Lazy  Acc Nystrom Lazy  Acc Nystrom Eager  Time Naive  Time Lazy  Time Nystrom Lazy  Time Nystrom Eager
+---------------------------------------------------------------------------------------------------------------------------------------------
+           Iris   150     0.9333    0.9333            0.3333             0.3333       0.56s      0.56s              0.55s               0.53s
+           Wine   178     0.6111    0.6111            0.3333             0.3333       0.67s      0.75s              1.94s               1.78s
+  Breast Cancer   569     0.9123    0.9123            0.3743             0.3743       2.23s      2.75s              2.11s               1.98s
+         Digits  1797     0.2556    0.2556            0.1000             0.1000      15.26s     18.24s             17.01s              15.54s
+
+
+======================================================================
+  GENERAZIONE GRAFICI
+======================================================================
+ Grafico salvato: /home/edoardo/Desktop/ProjectWork_ML/PivotTree/tests/../Output/bench_pt_accuracy.png
+ Grafico salvato: /home/edoardo/Desktop/ProjectWork_ML/PivotTree/tests/../Output/bench_pt_timing.png
+ Grafico salvato: /home/edoardo/Desktop/ProjectWork_ML/PivotTree/tests/../Output/bench_pt_accuracy_vs_time.png
+ Grafico salvato: /home/edoardo/Desktop/ProjectWork_ML/PivotTree/tests/../Output/bench_pt_summary.png
+
+██████████████████████████████████████████████████████████████████████
+  BENCHMARK COMPLETATI — Grafici in: /home/edoardo/Desktop/ProjectWork_ML/PivotTree/tests/../Output/
+██████████████████████████████████████████████████████████████████████

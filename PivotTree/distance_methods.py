@@ -52,6 +52,8 @@ class NaivePairwiseDistance(AbstractPairwiseDistance):
         :param X:      Dataset di input, shape (N, D)
         :param metric: Metrica sklearn (es. 'euclidean', 'manhattan', 'cosine')
         """
+        self.X = X
+        self.metric = metric
         self.distance_matrix = pairwise_distances(X, metric=metric)
         self.shape = (X.shape[0], X.shape[0])
 
@@ -59,6 +61,14 @@ class NaivePairwiseDistance(AbstractPairwiseDistance):
         """Restituisce la sotto-matrice delle distanze per le righe e colonne specificate."""
         rows, cols = key
         return self.distance_matrix[np.ix_(rows, cols)]
+
+    def for_new_data(self, X_new):
+        """Crea una nuova istanza con la stessa metrica ma per dati nuovi.
+        
+        :param X_new: Nuovi dati, shape (M, D)
+        :return:      Nuova istanza NaivePairwiseDistance su X_new
+        """
+        return NaivePairwiseDistance(X_new, metric=self.metric)
 
 class LazyPairwiseDistance(AbstractPairwiseDistance):
     """Calcola le distanze on-demand, senza allocare la matrice N×N.
@@ -139,6 +149,16 @@ class LazyPairwiseDistance(AbstractPairwiseDistance):
         visited_count = np.sum(self.visited_mask)
         total_count = self.shape[0] * self.shape[1]
         return f"Celle visitate: {visited_count}/{total_count} ({visited_count/total_count:.2%})"
+
+    def for_new_data(self, X_new):
+        """Crea una nuova istanza con la stessa metrica ma per dati nuovi.
+        
+        Il tracking è disabilitato sulla copia (in predizione non serve).
+        
+        :param X_new: Nuovi dati, shape (M, D)
+        :return:      Nuova istanza LazyPairwiseDistance su X_new
+        """
+        return LazyPairwiseDistance(X_new, metric=self.metric, track_usage=False)
         
         
 class NystromLazySimilarity(AbstractPairwiseDistance):
@@ -169,7 +189,10 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
                  selector='random', 
                  gamma=None, 
                  kernel='rbf', 
-                 random_state=None
+                 random_state=None,
+                 # Se passati, l'oggetto viene considerato già `fitted`
+                 landmarks=None, W_inv=None,
+
         ):
         """
         :param X:                    Dataset di input, shape (N, D)
@@ -192,19 +215,32 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
 
         self.n_components = min(n_components, X.shape[0])
         if n_components > X.shape[0]:
-            print("Warning: n_components > N, clamped a N")
+            print(f"Warning: n_components ({n_components}) > N ({X.shape[0]}), clamped a N")
         
-        # 1. Selezione dei landmarks (m punti dal dataset)
-        self.landmarks = self._select_landmarks(self.selector, random_state=random_state)
-        
-        # 2. Kernel tra landmarks: W = K(landmarks, landmarks), shape (m, m)
-        self.W = self._compute_kernel(self.landmarks, self.landmarks)
-        
-        # 3. Pseudo-inversa di W (pinv per stabilità se W è quasi-singolare)
-        self.W_inv = np.linalg.pinv(self.W)
+        ##### LOGICA CONTROLLO ####
 
-        # 4. (Opzionale) Precalcolo degli embedding Z tali che K ≈ Z·Zᵀ
-        self.Z = self.get_embeddings() if precompute_embeddings else None
+        # Caso modello già fittato (Inferenza)
+        if landmarks is not None and W_inv is not None:
+            # Controllo sulla dimensione dei landmarks rispetto a quella dei nuovi dati
+            if X.shape[1] != landmarks.shape[1]:
+                raise ValueError(f"Dimensione feature non corrispondente: {X.shape[1]} vs {landmarks.shape[1]}")
+
+            self.landmarks = landmarks
+            self.W_inv     = W_inv
+
+        # Caso Training
+        else: 
+            # 1. Selezione dei landmarks (m punti dal dataset)
+            self.landmarks = self._select_landmarks(self.selector, random_state=random_state)
+            
+            # 2. Kernel tra landmarks: W = K(landmarks, landmarks), shape (m, m)
+            self.W = self._compute_kernel(self.landmarks, self.landmarks)
+            
+            # 3. Pseudo-inversa di W (pinv per stabilità se W è quasi-singolare)
+            self.W_inv = np.linalg.pinv(self.W)
+
+            # 4. (Opzionale) Precalcolo degli embedding Z tali che K ≈ Z·Zᵀ
+            self.Z = self.get_embeddings() if precompute_embeddings else None
 
     def get_embeddings(self):
         """Calcola gli embedding Z (N×m) tali che K ≈ Z · Zᵀ.
@@ -356,7 +392,20 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
         
         # Formula Nyström: K_approx = C_rows · W⁻¹ · C_colsᵀ  → shape (|rows|, |cols|)
         return (C_rows @ self.W_inv) @ C_cols.T
-        
+
+    def for_new_data(self, X_new):
+        # Creiamo il nuovo oggetto passando i landmarks e W_inv già pronti
+        return NystromLazySimilarity(
+            X=X_new, # <-- Nuovi dati
+            n_components=self.n_components,
+            precompute_embeddings=(self.Z is not None),
+            selector=self.selector,
+            gamma=self.gamma,
+            kernel=self.kernel,
+
+            # Passaggio diretto, non devo ricalcolarli
+            landmarks=self.landmarks, W_inv=self.W_inv         
+        )
 
 # ═══════════════════════════════════════════════════════════════════════
 # Utilità di benchmarking (usata solo se il file viene eseguito direttamente)
