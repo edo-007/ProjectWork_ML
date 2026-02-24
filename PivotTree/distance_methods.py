@@ -35,6 +35,20 @@ class AbstractPairwiseDistance(ABC):
     def __getitem__(self, key) -> np.ndarray:
         pass
 
+    @abstractmethod
+    def pairwise_to(self, A, B) -> np.ndarray:
+        """Calcola le distanze/similarità tra due matrici di feature arbitrarie.
+        
+        A differenza di __getitem__ (che lavora per indici), questo metodo
+        accetta direttamente le feature vectors. Essenziale per la prediction,
+        dove i pivot sono memorizzati come vettori e non come indici.
+        
+        :param A: Prima matrice, shape (n_a, D)
+        :param B: Seconda matrice, shape (n_b, D)
+        :return:  Matrice di distanze/similarità, shape (n_a, n_b)
+        """
+        pass
+
     def get_usage_stats(self):
         """Restituisce statistiche sull'utilizzo. Default: tracking non supportato."""
         return "Tracking non supportato per questa strategia."
@@ -61,6 +75,10 @@ class NaivePairwiseDistance(AbstractPairwiseDistance):
         """Restituisce la sotto-matrice delle distanze per le righe e colonne specificate."""
         rows, cols = key
         return self.distance_matrix[np.ix_(rows, cols)]
+
+    def pairwise_to(self, A, B):
+        """Calcola distanze tra due matrici con la stessa metrica."""
+        return pairwise_distances(A, B, metric=self.metric)
 
     def for_new_data(self, X_new):
         """Crea una nuova istanza con la stessa metrica ma per dati nuovi.
@@ -150,6 +168,10 @@ class LazyPairwiseDistance(AbstractPairwiseDistance):
         total_count = self.shape[0] * self.shape[1]
         return f"Celle visitate: {visited_count}/{total_count} ({visited_count/total_count:.2%})"
 
+    def pairwise_to(self, A, B):
+        """Calcola distanze tra due matrici con la stessa metrica."""
+        return pairwise_distances(A, B, metric=self.metric)
+
     def for_new_data(self, X_new):
         """Crea una nuova istanza con la stessa metrica ma per dati nuovi.
         
@@ -190,6 +212,7 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
                  gamma=None, 
                  kernel='rbf', 
                  random_state=None,
+                 return_distance=True,
                  # Se passati, l'oggetto viene considerato già `fitted`
                  landmarks=None, W_inv=None,
 
@@ -210,8 +233,9 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
         self.X = X
         self.shape = (X.shape[0], X.shape[0])
         self.selector = selector
-        self.gamma = gamma
+        self.gamma = 'scale'
         self.kernel = kernel
+        self.return_distance = return_distance
 
         self.n_components = min(n_components, X.shape[0])
         if n_components > X.shape[0]:
@@ -362,20 +386,35 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
             raise ValueError(f"Kernel '{self.kernel}' non supportato. Usa: 'rbf', 'linear'.")
 
 
-    def __getitem__(self, key):
-        """Restituisce la sotto-matrice di similarità approssimata K[rows, cols].
+    def _similarity_to_distance(self, K):
+        """Converte una matrice di similarità kernel in distanza.
         
-        Se precompute_embeddings=True:  K[rows, cols] = Z[rows] · Z[cols]ᵀ
-        Se precompute_embeddings=False: K[rows, cols] = C_rows · W⁻¹ · C_colsᵀ
+        Per kernel normalizzati (K(x,x) = 1, come RBF):
+            d(x,y) = sqrt(2 * (1 - K(x,y)))
+        
+        Il clamp con max(0, ...) gestisce approssimazioni Nyström che 
+        possono produrre K leggermente > 1.
+        
+        :param K: Matrice di similarità, shape (n, m)
+        :return:  Matrice di distanza, shape (n, m)
+        """
+        return np.sqrt(np.maximum(0, 2 * (1 - K)))
+
+    def __getitem__(self, key):
+        """Restituisce la sotto-matrice di similarità o distanza approssimata.
+        
+        Se return_distance=True:  restituisce d = sqrt(2(1 - K))
+        Se return_distance=False: restituisce la similarità kernel K
         
         :param key: Tupla (rows, cols) con indici numpy o liste.
-        :return:    Matrice di similarità approssimata, shape (len(rows), len(cols)).
+        :return:    Matrice shape (len(rows), len(cols)).
         """
         rows, cols = key
 
         # ── Strategia Eager: dot product sugli embedding precalcolati ──
         if self.Z is not None:
-            return self.Z[rows] @ self.Z[cols].T
+            K = self.Z[rows] @ self.Z[cols].T
+            return self._similarity_to_distance(K) if self.return_distance else K
 
         # ── Strategia Lazy: calcolo on-demand via formula di Nyström ──
         subset_A = self.X[rows]
@@ -391,7 +430,26 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
         C_cols = self._compute_kernel(subset_B, self.landmarks)
         
         # Formula Nyström: K_approx = C_rows · W⁻¹ · C_colsᵀ  → shape (|rows|, |cols|)
-        return (C_rows @ self.W_inv) @ C_cols.T
+        K = (C_rows @ self.W_inv) @ C_cols.T
+        return self._similarity_to_distance(K) if self.return_distance else K
+
+    def pairwise_to(self, A, B):
+        """Calcola distanze/similarità kernel tra due matrici di feature arbitrarie.
+        
+        Usa la formula Nyström: K(A,B) ≈ C_A · W⁻¹ · C_Bᵀ
+        dove C_A = K(A, landmarks), C_B = K(B, landmarks).
+        
+        :param A: Prima matrice, shape (n_a, D)
+        :param B: Seconda matrice, shape (n_b, D)
+        :return:  Matrice shape (n_a, n_b) — distanza o similarità in base a return_distance
+        """
+        if A.ndim == 1: A = A.reshape(1, -1)
+        if B.ndim == 1: B = B.reshape(1, -1)
+
+        C_A = self._compute_kernel(A, self.landmarks)
+        C_B = self._compute_kernel(B, self.landmarks)
+        K = (C_A @ self.W_inv) @ C_B.T
+        return self._similarity_to_distance(K) if self.return_distance else K
 
     def for_new_data(self, X_new):
         # Creiamo il nuovo oggetto passando i landmarks e W_inv già pronti
@@ -402,6 +460,7 @@ class NystromLazySimilarity(AbstractPairwiseDistance):
             selector=self.selector,
             gamma=self.gamma,
             kernel=self.kernel,
+            return_distance=self.return_distance,
 
             # Passaggio diretto, non devo ricalcolarli
             landmarks=self.landmarks, W_inv=self.W_inv         

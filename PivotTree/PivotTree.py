@@ -891,27 +891,14 @@ class PivotTree:
             return labels, leaves
 
         else:
-            # Indici globali dei pivot (discriminativi + descrittivi) salvati durante il fit
-            all_type_pivots = np.concatenate([
-                node.discriminative_pivot_indexes, 
-                node.descriptive_pivot_indexes
-            ]).astype(int)
 
-            # Calcolo le distanze/similarità tra i campioni di test (idx_iter)
-            # e i pivot del nodo, usando la STESSA strategia del training.
-            # predict_distance_matrix opera su X_test, ma gli indici in all_type_pivots
-            # si riferiscono ai pivot originali (dal training set).
-            # Per LazyPairwiseDistance: calcola pairwise_distances(X_test[idx_iter], X_test[all_type_pivots])
-            #   → PROBLEMA: all_type_pivots sono indici nel TRAINING set, non in X_test!
-            #
-            # Soluzione: calcoliamo direttamente le distanze/similarità tra
-            # i campioni di test e le feature vectors dei pivot (già memorizzati nel nodo).
+            # Calcolo le distanze tra i campioni di test e i pivot del nodo
+            # usando la STESSA strategia del training (euclidea, kernel, ecc.)
             overall_pivots = node.get_overall_pivots()
 
-            X_reduced = pairwise_distances(
+            X_reduced = predict_distance_matrix.pairwise_to(
                 X[idx_iter], 
-                overall_pivots,  
-                metric = self.pairwise_metric
+                overall_pivots
             )
 
             # Recupero il classificatore (Decision Stump) allenato sui pivot del nodo corrente
@@ -1183,7 +1170,9 @@ class PivotTree:
 
             name_temp = 'node_id: ' + str(node.node_id) + '  '
 
-            X_reduced = pairwise_distances(self.__X[idx_iter], overall_pivots ,  metric='euclidean')
+            # Usa la stessa strategia di distanza del training
+            all_type_pivots = idxs_pivots.astype(int)
+            X_reduced = self.distance_matrix[idx_iter, all_type_pivots]
 
             labels = clf.apply(X_reduced)
 
