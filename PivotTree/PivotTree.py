@@ -260,10 +260,6 @@ class RandomRuleStumpForest:
                     best_impurity = impurity_ob
                     best_estimator = rt
                     best_random_columns = random_columns
-                    # sub_matrix = X[:, random_columns]
-                    # best_id = id
-
-                # if self.save_trees: estimators[id] = rt
 
             else: continue
 

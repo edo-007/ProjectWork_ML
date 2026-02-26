@@ -193,6 +193,9 @@ class RuleTree:
         # Sostituisce i valori continui con il valore rappresentativo del bin.
         # Ritorna X_discretizzato
         X_disc = np.copy(X)
+        print(X_disc)
+        input()
+
         self.discretize_cuts_ = {}
         for feat in range(X.shape[1]):
             col_vals = X[:, feat]
@@ -389,7 +392,7 @@ class RuleTree:
         self.labels_[node.idx] = leaf_labels
 
     # ------------------------------------------------------------------
-    # fit
+    # fit RuleTree
     # ------------------------------------------------------------------
     def fit(self, X, y):
         if self.feature_names is None:
@@ -429,7 +432,7 @@ class RuleTree:
         while len(self.__queue) > 0 and nbr_curr_nodes + len(self.__queue) <= self.max_nbr_nodes:
             (idx_iter, node_depth, node) = self.__queue.pop(0)
 
-            # Caso 1: tutti i campioni appartengono alla stessa classe -> foglia pura
+            # Tutti i campioni appartengono alla stessa classe -> foglia pura
             if len(np.unique(self.__y[idx_iter])) == 1:
                 self._make_leaf(node)
                 nbr_curr_nodes += 1
@@ -437,7 +440,7 @@ class RuleTree:
 
             nbr_samples = len(idx_iter)
 
-            # Caso 2: limiti raggiunti (nodi, campioni, profondità) -> foglia
+            # Limiti raggiunti (nodi, campioni, profondità) -> foglia
             if (nbr_curr_nodes + len(self.__queue) + 1 >= self.max_nbr_nodes
                     or nbr_samples < self.min_samples_split
                     or node_depth >= self.max_depth):
