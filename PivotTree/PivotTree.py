@@ -141,6 +141,7 @@ class RandomRuleStumpForest:
             max_features: int = 100,
             max_samples: int = 100,
             save_trees: bool = False,
+            discretize: bool = False
 
     ):
 
@@ -163,6 +164,7 @@ class RandomRuleStumpForest:
         self.max_features = max_features
         self.max_samples = max_samples
         self.save_trees = save_trees
+        self.discretize = discretize
 
         random.seed(self.random_state)
 
@@ -215,21 +217,21 @@ class RandomRuleStumpForest:
 
         for id in range(self.n_estimators):
 
+            # Generazione di un RuleTree ==========================
             rt = RuleTree(max_depth = 1, 
                     prune_tree = False,
                     allow_oblique_splits = self.allow_oblique_splits, 
                     force_oblique_splits = self.force_oblique_splits,
                     max_oblique_features = self.max_oblique_features, 
-                    random_state = random_sample_seed
+                    random_state = random_sample_seed,
+                    discretize = self.discretize
                 )
-            
-            np.random.seed(random_sample_seed)
 
+            np.random.seed(random_sample_seed)
             random_columns = np.random.choice(range(X.shape[1]), 
                 size = self.max_features, 
                 replace = False
             )
-
 
             if random_sample_seed is not None:
                 random_sample_seed += 1
@@ -241,7 +243,7 @@ class RandomRuleStumpForest:
                 random_rows = np.random.choice(range(X.shape[0]), size = self.max_samples)
                 if random_sample_seed is not None:
                     random_sample_seed += 1
-        
+
                 rt.fit(X[np.ix_(random_rows, random_columns)], y[random_rows])
 
             if len(rt._node_dict) > 1:
@@ -261,7 +263,7 @@ class RandomRuleStumpForest:
                     # sub_matrix = X[:, random_columns]
                     # best_id = id
 
-                if self.save_trees: estimators[id] = rt
+                # if self.save_trees: estimators[id] = rt
 
             else: continue
 
@@ -365,6 +367,7 @@ class PivotTree:
             # trovato a tutti i campioni calcolando distanze solo verso il pivot scelto.
             split_subsample_ratio: float = None,   # None = disattivato, es. 0.3 = 30%
             split_subsample_min: int = 100,         # sotto questa soglia, usa tutti
+            discretize: bool = False
 
     ):
 
@@ -387,6 +390,7 @@ class PivotTree:
         self.verbose = verbose
         self.pairwise_metric = pairwise_metric
         self.distance_matrix = distance_matrix
+        self.discretize = discretize
 
         # Serve a determinare se, durante la fase di selezione dei pivot discriminativi, 
         # l'algoritmo debba cercare separazioni semplici basate su una singola feature 
@@ -533,16 +537,10 @@ class PivotTree:
 
         nbr_curr_nodes = 0
 
-        res = prepare_data(X, self.max_nbr_values, self.max_nbr_values_cat)
-        # print('------ find_med')
-        # input()
-
-        self.is_categorical_feature, X = res
-
-        self.__X = X
-
-        self.con_indexes = np.array([i for i in range(n_features) if not self.is_categorical_feature[i]])
-        self.cat_indexes = np.array([i for i in range(n_features) if self.is_categorical_feature[i]])
+        # Non essendoci più prepare_data, tutte le feature sono continue
+        self.is_categorical_feature = np.zeros(n_features, dtype=bool) 
+        self.con_indexes = np.arange(n_features)
+        self.cat_indexes = np.array([])
 
         while len(self.__queue) > 0:
             # check on the numbers of nodes
@@ -713,7 +711,8 @@ class PivotTree:
                                         max_oblique_features = self.pivot_oblique_choice_features,
                                         allow_oblique_splits = True, 
                                         force_oblique_splits = True, 
-                                        prune_tree = False
+                                        prune_tree = False,
+                                        discretize = self.discretize
                                 )
                     forest_obl.fit(sub_matrix_class, y_curr)
 
@@ -733,7 +732,8 @@ class PivotTree:
                                         random_state = random_state,
                                         allow_oblique_splits = True, 
                                         force_oblique_splits = True,
-                                        prune_tree = True
+                                        prune_tree = True,
+                                        discretize = self.discretize
                                 )
                     model_obl.fit(sub_matrix_class, y_curr) #if no variance, this will be a decision tree split
 
@@ -754,7 +754,8 @@ class PivotTree:
                     forest_axis = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
                                         max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), bootstrap = self.bootstrap,
                                         max_oblique_features = self.pivot_oblique_choice_features,
-                                        allow_oblique_splits = False, force_oblique_splits = False, prune_tree = False)
+                                        allow_oblique_splits = False, force_oblique_splits = False, prune_tree = False,
+                                        discretize = self.discretize)
 
                     forest_axis.fit(sub_matrix_class, y_curr)
                     model_axis, best_random_columns_selected = forest_axis.best_estimator_, forest_axis.best_random_columns_
@@ -772,7 +773,8 @@ class PivotTree:
 
                     model_axis = RuleTree(max_depth=1, random_state = random_state,
                                 allow_oblique_splits = False, force_oblique_splits = False,
-                                max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True)
+                                max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True,
+                                discretize = self.discretize)
 
                     model = model_axis
 

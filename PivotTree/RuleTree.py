@@ -8,116 +8,8 @@ from sklearn.decomposition import PCA
 from sklearn.preprocessing import LabelEncoder
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
-def prepare_data(X_original, max_nbr_values, max_nbr_values_cat):
-    """
-    Preprocessing dei dati prima di iniettarli nell'albero. 
-    Le operazioni principali sono:
-        - discretuzzazione (binning) delle variabili id input continue
-        - identificazione delle variabili categoriali
-    """
-    X = np.copy(X_original)
-    feature_values = dict()
-
-    n_features = X.shape[1] # Numero colonne di X
-
-    is_categorical_feature = np.zeros(n_features, dtype=bool)
-
-    # print('max_nbr_values_cat')
-    # print(max_nbr_values_cat)
-    # print(max_nbr_values)
-
-    for feature in range(n_features):
-
-        col_values = np.unique(X[:, feature])
-        bin_edges = None
-        if len(col_values) > max_nbr_values:
-            # I valori unici sono troppi, assumo che la variabile sia continua 
-            # -> La raggruppo in un numero fisso di intervalli (*bins*)
-            _, bin_edges = np.histogram(col_values, bins=max_nbr_values)
-            # calcolo il punto medio per ogni intervallo 
-            col_values = [(bin_edges[i] + bin_edges[i + 1])/2 
-                for i in range(len(bin_edges) - 1)
-            ]
-
-        feature_values[feature] = col_values
-
-        if len(col_values) >= max_nbr_values_cat:  # WARNING:  INVERSO !
-
-            is_categorical_feature[feature] = True
-
-            if bin_edges is not None:
-                for original_val_idx in range(X.shape[0]):
-                    for min_val, max_val, binned_val in zip(bin_edges[:-1], bin_edges[1:], col_values):
-                        original_val = X[original_val_idx, feature]
-                        if min_val < original_val < max_val:
-                            X[original_val_idx, feature] = binned_val
-                            break
-
-        # WARNING: QUindi durante l'apprendimento il comportamento di una 
-        # stessa featore potrebbe variare, passare da cat a continua o viceversa
-        # print(is_categorical_feature)
-        # print(X)
-
-    return is_categorical_feature, X
-
-
-# def is_verified_x_r_(x, rule, count_cond=False, relative_count=False):
-#     verified = True
-#     count_verified = 0
-#     for cond in rule[:-1]:
-#         feat, symb, thr, cat, is_oblique, coef = cond
-#
-#         if not is_oblique:
-#             if cat:  # categorical
-#                 if symb == '=':
-#                     verified = verified and x[feat] == thr
-#                 else:  # symb = '!='
-#                     verified = verified and x[feat] != thr
-#
-#             else:  # continuous
-#                 if symb == '<=':
-#                     verified = verified and x[feat] <= thr
-#                 else:  # symb = '>'
-#                     verified = verified and x[feat] > thr
-#         else:  # is oblique
-#             if symb == '<=':
-#                 verified = verified and np.sum(x[feat] * coef) <= thr
-#             else:  # symb = '>'
-#                 verified = verified and np.sum(x[feat] * coef) > thr
-#
-#         if verified:
-#             count_verified += 1
-#
-#         if not verified and not count_cond:
-#             return False
-#
-#     if count_cond:
-#
-#         if relative_count:
-#             return count_verified / len(rule[:-1])
-#
-#         return count_verified
-#
-#     return verified
-
-
-# def is_verified_r_(X, rule, count_cond=False, relative_count=False):
-#     verified_list = list()
-#     for x in X:
-#         verified_list.append(is_verified_x_r_(x, rule, count_cond, relative_count))
-#
-#     verified_list = np.array(verified_list)
-#     return verified_list
-
-
-# def is_verified(X, rules, count_cond=False, relative_count=False):
-#     verified_list = list()
-#     for leaf, rule in rules.items():
-#         verified_list.append(is_verified_r_(X, rule, count_cond, relative_count))
-#
-#     verified_list = np.array(verified_list).T
-#     return verified_list
-
+from discretization.discretization.discretizer import EntropyMDL
+from discretization.discretization.discretizer_regression import quantile_binning
 
 class ObliqueHouseHolderSplit:
     def __init__(
@@ -208,10 +100,8 @@ class ObliqueHouseHolderSplit:
     def apply(self, X):
         X_house = self.transform(X)
         return self.oblq_clf.apply(X_house)
-    
-    
-    
-    
+
+
 # PROBLEMA: può capitare che la feature venga binnizzata e poi dichiarata categorica.
 # In questo caso il programma genera dei threshold che non esistono nei dati
 # che causa un problema in quanto il confronto è esatto (==)
@@ -257,7 +147,8 @@ class RuleTree:
             cat_precision: int = 2,
             random_state: int = None,
             n_jobs: int = 1,
-            verbose=False
+            verbose=False,
+            discretize: bool = False
     ):
         self.max_depth = max_depth
         self.max_nbr_nodes = max_nbr_nodes
@@ -276,7 +167,7 @@ class RuleTree:
         self.random_state = random_state
         self.n_jobs = n_jobs
         self.verbose = verbose
-        # self.processPoolExecutor = None
+        self.discretize = discretize
 
         random.seed(self.random_state)
 
@@ -295,7 +186,200 @@ class RuleTree:
         self.rules_to_tree_print_ = None
         self.rules_ = None
         self.rules_s_ = None
+        self.discretize_cuts_ = None
 
+    def _discretize_X(self, X, y):
+        # Discretizza le feature (se non obliquo, solitamente le feature sono singole)
+        # Sostituisce i valori continui con il valore rappresentativo del bin.
+        # Ritorna X_discretizzato
+        X_disc = np.copy(X)
+        self.discretize_cuts_ = {}
+        for feat in range(X.shape[1]):
+            col_vals = X[:, feat]
+            
+            # Non applichiamo binning fittizio a valori già unici limitati < min_samples
+            if len(np.unique(col_vals)) < self.min_samples_split:
+                continue
+                
+            if self.model_type == 'clf':
+                # Classificazione: usiamo EntropyMDL
+                mdl = EntropyMDL()
+                cuts = mdl(col_vals, y)
+            else:
+                # Regressione: usiamo quantile_binning (5 bins di default qui o a piacere, mettiamo 5 come default)
+                # quantile_binning ritorna X_rep, y_mean, counts, bin_edges
+                _, _, _, edges = quantile_binning(col_vals, y, n_bins=5)
+                cuts = edges[1:-1].tolist() if len(edges) > 2 else []
+
+            if not cuts:
+                continue
+                
+            # Aggiungiamo -inf e +inf per usare digitize
+            bins = [-np.inf] + cuts + [np.inf]
+            self.discretize_cuts_[feat] = bins
+            
+            # Rimappiamo i valori nel range
+            indices = np.digitize(col_vals, bins) - 1
+            
+            # Sostituisco i valori originali con la media locale dell'intervallo misurata da digitize 
+            # (approssimazione rapida basata sui limiti)
+            # Per avere feature numeriche in grado di essere comunque ordinate da decision tree
+            # possiamo semplicemente inserire il valore mediano o `indice`. Usare `indice` 
+            # preserva l'ordinamento.
+            X_disc[:, feat] = indices
+            
+        return X_disc
+
+    def _apply_discretize_X(self, X):
+        X_disc = np.copy(X)
+        if self.discretize_cuts_:
+            for feat, bins in self.discretize_cuts_.items():
+                col_vals = X[:, feat]
+                indices = np.digitize(col_vals, bins) - 1
+                X_disc[:, feat] = indices
+        return X_disc
+
+    # ------------------------------------------------------------------
+    # Helper: costruisce un classificatore axis-parallel o regressore
+    # ------------------------------------------------------------------
+    def _make_base_clf(self):
+        """Crea un DecisionTree(Regressor/Classifier) di profondità 1 (axis-parallel) appropriato al tipo di modello."""
+        if self.model_type == 'clf':
+            return DecisionTreeClassifier(
+                max_depth=1,
+                min_samples_leaf=self.min_samples_leaf,
+                min_samples_split=self.min_samples_split,
+                random_state=self.random_state,
+            )
+        elif self.model_type == 'reg':
+            return DecisionTreeRegressor(
+                max_depth=1,
+                min_samples_leaf=self.min_samples_leaf,
+                min_samples_split=self.min_samples_split,
+                random_state=self.random_state,
+            )
+        else:
+            raise Exception('Unknown model %s' % self.model_type)
+
+    # ------------------------------------------------------------------
+    # Helper: calcola l'impurità pesata di uno split (axis-parallel)
+    # ------------------------------------------------------------------
+    def _weighted_impurity(self, clf, labels, nbr_samples):
+        """
+        Restituisce l'impurità pesata per uno split axis-parallel.
+        Ritorna np.inf se lo split non divide effettivamente i campioni.
+        """
+        vals, counts = np.unique(labels, return_counts=True)
+        if len(vals) == 1:
+            return np.inf
+        impurity_l = clf.tree_.impurity[1]
+        impurity_r = clf.tree_.impurity[2]
+        return counts[0] / nbr_samples * impurity_l + counts[1] / nbr_samples * impurity_r
+
+    # ------------------------------------------------------------------
+    # Helper: calcola l'impurità pesata di uno split obliquo
+    # ------------------------------------------------------------------
+    def _weighted_impurity_oblique(self, olq_clf, labels_ob, nbr_samples):
+        """
+        Restituisce l'impurità pesata per uno split obliquo (Householder).
+        Ritorna np.inf se lo split non divide effettivamente i campioni.
+        """
+        vals, counts = np.unique(labels_ob, return_counts=True)
+        if len(vals) == 1:
+            return np.inf
+        impurity_l_ob = olq_clf.oblq_clf.tree_.impurity[1]
+        impurity_r_ob = olq_clf.oblq_clf.tree_.impurity[2]
+        return counts[0] / nbr_samples * impurity_l_ob + counts[1] / nbr_samples * impurity_r_ob
+
+    # ------------------------------------------------------------------
+    # Helper: sceglie tra split axis-parallel e obliquo
+    # ------------------------------------------------------------------
+    def _choose_best_split(self, clf, labels, idx_iter, nbr_samples):
+        """
+        Prova lo split obliquo (ObliqueHouseHolderSplit) e lo confronta con
+        quello axis-parallel. Restituisce il classificatore migliore e il flag is_oblique.
+        """
+        olq_clf = ObliqueHouseHolderSplit(
+            max_oblique_features=self.max_oblique_features,
+            min_samples_leaf=self.min_samples_leaf,
+            min_samples_split=self.min_samples_split,
+            random_state=self.random_state,
+        )
+        olq_fit_result = olq_clf.fit(self.__X[idx_iter], self.__y[idx_iter])
+
+        # Nessuna varianza: lo split obliquo degenera in axis-parallel
+        if olq_fit_result == 'no_variance':
+            return clf, False
+
+        labels_ob = olq_clf.apply(self.__X[idx_iter])
+        impurity_ap = self._weighted_impurity(clf, labels, nbr_samples)
+        impurity_ob = self._weighted_impurity_oblique(olq_clf, labels_ob, nbr_samples)
+
+        use_oblique = self.force_oblique_splits or impurity_ob < impurity_ap
+        if use_oblique:
+            return olq_clf, True
+
+        return clf, False
+
+    # ------------------------------------------------------------------
+    # Helper: recupera l'impurità del nodo interno dal classificatore
+    # ------------------------------------------------------------------
+    def _get_node_impurity(self, clf, is_oblique, child_idx):
+        """
+        Restituisce l'impurità del nodo indicato da child_idx (0=root, 1=left, 2=right)
+        dal classificatore (axis-parallel o obliquo).
+        """
+        if not is_oblique:
+            return clf.tree_.impurity[child_idx]
+        else:
+            return clf.oblq_clf.tree_.impurity[child_idx]
+
+    # ------------------------------------------------------------------
+    # Helper: crea e collega i nodi figlio al nodo corrente
+    # ------------------------------------------------------------------
+    def _attach_children(self, node, clf, is_oblique, idx_iter, node_id):
+        """
+        Crea i due nodi figlio (sinistro e destro) e li collega al nodo padre.
+        Restituisce il nuovo node_id progressivo e le tuple (idx, node) per i figli.
+        """
+        labels = clf.apply(self.__X[idx_iter])
+
+        idx_l, idx_r = np.where(labels == 1)[0], np.where(labels == 2)[0]
+        idx_all_l = idx_iter[idx_l]
+        idx_all_r = idx_iter[idx_r]
+
+        label_l = st.mode(self.__y[idx_all_l])
+        label_r = st.mode(self.__y[idx_all_r])
+
+        node_id += 1
+        node_l = RuleTreeNode(
+            idx=idx_all_l,
+            node_id=node_id,
+            label=label_l,
+            parent_id=node.node_id,
+            impurity=self._get_node_impurity(clf, is_oblique, 1),
+        )
+
+        node_id += 1
+        node_r = RuleTreeNode(
+            idx=idx_all_r,
+            node_id=node_id,
+            label=label_r,
+            parent_id=node.node_id,
+            impurity=self._get_node_impurity(clf, is_oblique, 2),
+        )
+
+        node.clf = clf
+        node.node_l = node_l
+        node.node_r = node_r
+        node.impurity = self._get_node_impurity(clf, is_oblique, 0)
+        node.is_oblique = is_oblique
+
+        return node_id, idx_all_l, node_l, idx_all_r, node_r
+
+    # ------------------------------------------------------------------
+    # Foglia
+    # ------------------------------------------------------------------
     def _make_leaf(self, node: RuleTreeNode):
         nbr_samples = len(node.idx)
         leaf_labels = np.array([node.label] * nbr_samples).astype(int)
@@ -304,9 +388,10 @@ class RuleTree:
         node.is_leaf = True
         self.labels_[node.idx] = leaf_labels
 
+    # ------------------------------------------------------------------
+    # fit
+    # ------------------------------------------------------------------
     def fit(self, X, y):
-        # self.processPoolExecutor = ProcessPoolExecutor(self.n_jobs, initializer=init_pool, initargs=(__X,))
-
         if self.feature_names is None:
             self.feature_names = np.array(['feature %s' % i for i in range(X.shape[1])])
 
@@ -328,20 +413,23 @@ class RuleTree:
 
         nbr_curr_nodes = 0
 
-        res = prepare_data(X, self.max_nbr_values, self.max_nbr_values_cat)
-        # print(y)
-        # print('------ fit ruletree')
-        # input()
-        self.is_categorical_feature, X = res
+        # Discretizzazione se richiesta dal parametro
+        if self.discretize:
+            X = self._discretize_X(X, y)
 
         self.__X = X
 
-        self.con_indexes = np.array([i for i in range(n_features) if not self.is_categorical_feature[i]])
-        self.cat_indexes = np.array([i for i in range(n_features) if self.is_categorical_feature[i]])
+        # Non essendoci più prepare_data, tutte le feature sono continue (contingency o bins). 
+        # (Oppure potremmo ricostruire logic per categoricals se fornito, qui base = False per tutte)
+        self.is_categorical_feature = np.zeros(n_features, dtype=bool) 
+        self.con_indexes = np.arange(n_features)
+        self.cat_indexes = np.array([])
+
 
         while len(self.__queue) > 0 and nbr_curr_nodes + len(self.__queue) <= self.max_nbr_nodes:
             (idx_iter, node_depth, node) = self.__queue.pop(0)
 
+            # Caso 1: tutti i campioni appartengono alla stessa classe -> foglia pura
             if len(np.unique(self.__y[idx_iter])) == 1:
                 self._make_leaf(node)
                 nbr_curr_nodes += 1
@@ -349,125 +437,38 @@ class RuleTree:
 
             nbr_samples = len(idx_iter)
 
-            if nbr_curr_nodes + len(self.__queue) + 1 >= self.max_nbr_nodes \
-                    or nbr_samples < self.min_samples_split \
-                    or node_depth >= self.max_depth:
+            # Caso 2: limiti raggiunti (nodi, campioni, profondità) -> foglia
+            if (nbr_curr_nodes + len(self.__queue) + 1 >= self.max_nbr_nodes
+                    or nbr_samples < self.min_samples_split
+                    or node_depth >= self.max_depth):
                 self._make_leaf(node)
                 nbr_curr_nodes += 1
                 continue
 
-            if self.model_type == 'clf':
-                clf = DecisionTreeClassifier(
-                    max_depth=1,
-                    min_samples_leaf=self.min_samples_leaf,
-                    min_samples_split=self.min_samples_split,
-                    random_state=self.random_state,
-                )
-            elif self.model_type == 'reg':
-                clf = DecisionTreeRegressor(
-                    max_depth=1,
-                    min_samples_leaf=self.min_samples_leaf,
-                    min_samples_split=self.min_samples_split,
-                    random_state=self.random_state,
-                )
-            else:
-                raise Exception('Unknown model %s' % self.model_type)
-
+            # Addestro lo split axis-parallel di base
+            clf = self._make_base_clf()
             clf.fit(self.__X[idx_iter], self.__y[idx_iter])
-
-            # plot_tree(clf)
-            # plt.show()
-            # input()
-
-
             labels = clf.apply(self.__X[idx_iter])
-            # y_pred = clf.predict(self.__X[idx_iter])
 
+            # Eventuale confronto con split obliquo
             is_oblique = False
             if self.allow_oblique_splits:
-                # print(self.max_oblique_features)
-                olq_clf = ObliqueHouseHolderSplit(
-                    max_oblique_features=self.max_oblique_features,
-                    min_samples_leaf=self.min_samples_leaf,
-                    min_samples_split=self.min_samples_split,
-                    random_state=self.random_state,
-                )
+                clf, is_oblique = self._choose_best_split(clf, labels, idx_iter, nbr_samples)
 
-                olq_fit_result = olq_clf.fit(self.__X[idx_iter], self.__y[idx_iter]) #if there is no variance, i return 'no_variance'
-
-                if olq_fit_result == 'no_variance':  #if no variance, use the axis parallel
-                  olq_clf = clf
-                else: #else, check the impurities
-                  labels_ob = olq_clf.apply(self.__X[idx_iter])
-
-                  # y_pred_ob = olq_clf.predict(self.__X[idx_iter])
-
-                  vals, counts = np.unique(labels, return_counts=True)
-                  if len(vals) == 1:
-                      impurity_ap = np.inf
-                  else:
-                      impurity_l = clf.tree_.impurity[1]
-                      impurity_r = clf.tree_.impurity[2]
-                      impurity_ap = counts[0] / nbr_samples * impurity_l + counts[1] / nbr_samples * impurity_r
-
-                  vals, counts = np.unique(labels_ob, return_counts=True)
-                  if len(vals) == 1:
-                      impurity_ob = np.inf
-                  else:
-                      impurity_l_ob = olq_clf.oblq_clf.tree_.impurity[1]
-                      impurity_r_ob = olq_clf.oblq_clf.tree_.impurity[2]
-                      impurity_ob = counts[0] / nbr_samples * impurity_l_ob + counts[1] / nbr_samples * impurity_r_ob
-
-                # acc_par = accuracy_score(self.__y[idx_iter], y_pred)
-                # acc_olq = accuracy_score(self.__y[idx_iter], y_pred_ob)
-
-                if self.force_oblique_splits or impurity_ob < impurity_ap:   # acc_olq > acc_par:
-                    clf = olq_clf
-                    is_oblique = True
-
-                    if olq_fit_result == 'no_variance':
-                      is_oblique = False
-
+            # Ricalcolo le etichette col classificatore finale scelto
             labels = clf.apply(self.__X[idx_iter])
-            y_pred = clf.predict(self.__X[idx_iter])
+            _ = clf.predict(self.__X[idx_iter])
 
+            # Caso 3: il classificatore non divide i campioni -> foglia
             if len(np.unique(labels)) == 1:
                 self._make_leaf(node)
                 nbr_curr_nodes += 1
                 continue
 
-            idx_l, idx_r = np.where(labels == 1)[0], np.where(labels == 2)[0]
-
-            idx_all_l = idx_iter[idx_l]
-            idx_all_r = idx_iter[idx_r]
-
-            label_l = st.mode(self.__y[idx_all_l])
-            label_r = st.mode(self.__y[idx_all_r])
-
-            node_id += 1
-            if not is_oblique:
-                impurity_l = clf.tree_.impurity[1]
-            else:
-                impurity_l = clf.oblq_clf.tree_.impurity[1]
-            node_l = RuleTreeNode(idx=idx_all_l, node_id=node_id, label=label_l,
-                                  parent_id=node.node_id, impurity=impurity_l)
-
-            node_id += 1
-            if not is_oblique:
-                impurity_r = clf.tree_.impurity[2]
-            else:
-                impurity_r = clf.oblq_clf.tree_.impurity[2]
-            node_r = RuleTreeNode(idx=idx_all_r, node_id=node_id, label=label_r,
-                                  parent_id=node.node_id, impurity=impurity_r)
-
-            node.clf = clf
-            node.node_l = node_l
-            node.node_r = node_r
-            if not is_oblique:
-                node.impurity = clf.tree_.impurity[0]
-            else:
-                node.impurity = clf.oblq_clf.tree_.impurity[0]
-            node.is_oblique = is_oblique
+            # Creazione dei nodi figlio e aggiornamento delle strutture dati
+            node_id, idx_all_l, node_l, idx_all_r, node_r = self._attach_children(
+                node, clf, is_oblique, idx_iter, node_id
+            )
 
             self.__tree_structure[node.node_id] = (node_l.node_id, node_r.node_id)
             self._node_dict[node_l.node_id] = node_l
@@ -478,42 +479,42 @@ class RuleTree:
 
         if self.prune_tree:
             if self.max_depth > 1:
-              self._prune_tree()
+                self._prune_tree()
 
         self.root_ = root_node
 
         self.label_encoder_ = LabelEncoder()
-        if self.model_type == 'clf':       
+        if self.model_type == 'clf':
             self.labels_ = self.label_encoder_.fit_transform(self.labels_)
-        
-
 
         if len(self._node_dict) > 1:
-          self.rules_to_tree_print_ = self._get_rules_to_print_tree()
-          self.rules_ = self._get_rules()
-          self.rules_ = self._compact_rules()
-          self.rules_s_ = self._rules2str()
+            self.rules_to_tree_print_ = self._get_rules_to_print_tree()
+            self.rules_ = self._get_rules()
+            self.rules_ = self._compact_rules()
+            self.rules_s_ = self._rules2str()
 
+    # ------------------------------------------------------------------
+    # predict
+    # ------------------------------------------------------------------
     def predict(self, X, get_leaf=False, get_rule=False):
-        idx = np.arange(X.shape[0])
-        labels, leaves = self._predict(X, idx, self.root_)
+        if self.discretize and self.discretize_cuts_ is not None:
+            X_model = self._apply_discretize_X(X)
+        else:
+            X_model = X
+            
+        idx = np.arange(X_model.shape[0])
+        labels, leaves = self._predict(X_model, idx, self.root_)
         if self.model_type == 'clf':
             print(labels)
             labels = self.label_encoder_.transform(labels)
             print(labels)
 
         if get_leaf and get_rule:
-            rules = list()
-            for leaf_id in leaves:
-                rules.append(self.rules_s_[leaf_id])
-            rules = np.array(rules)
+            rules = np.array([self.rules_s_[leaf_id] for leaf_id in leaves])
             return labels, leaves, rules
 
         if get_rule:
-            rules = list()
-            for leaf_id in leaves:
-                rules.append(self.rules_s_[leaf_id])
-            rules = np.array(rules)
+            rules = np.array([self.rules_s_[leaf_id] for leaf_id in leaves])
             return labels, rules
 
         if get_leaf:
@@ -527,11 +528,9 @@ class RuleTree:
         if node.is_leaf:
             labels = np.array([node.label] * len(idx_iter))
             leaves = np.array([node.node_id] * len(idx_iter)).astype(int)
-
             return labels, leaves
 
         else:
-
             clf = node.clf
             labels = clf.apply(X[idx_iter])
             leaves = np.zeros(len(labels)).astype(int)
@@ -552,6 +551,9 @@ class RuleTree:
 
             return labels, leaves
 
+    # ------------------------------------------------------------------
+    # get_axes2d
+    # ------------------------------------------------------------------
     def get_axes2d(self, eps=1, X=None):
         idx = np.arange(self.__X.shape[0])
 
@@ -607,6 +609,9 @@ class RuleTree:
 
             return axes2d
 
+    # ------------------------------------------------------------------
+    # _get_rules_to_print_tree
+    # ------------------------------------------------------------------
     def _get_rules_to_print_tree(self):
         idx = np.arange(self.__X.shape[0])
         return self.__get_rules_to_print_tree(idx, self.root_, 0)
@@ -619,7 +624,6 @@ class RuleTree:
             if self.model_type == 'clf':
                 label = self.label_encoder_.transform([node.label])[0]
             leaf = (False, label, node.samples, node.support, node.node_id, cur_depth)
-
             rules.append(leaf)
             return rules
 
@@ -641,7 +645,6 @@ class RuleTree:
                 thr = clf.oblq_clf.tree_.threshold[0]
                 feat_list = np.where(clf.u_weights != 0)[0].tolist()
                 coef = clf.householder_matrix[:, pca_feat][feat_list].tolist()
-                # coef = StandardScaler().inverse_transform(coef)
                 rule = (True, feat_list, coef, thr, False, cur_depth)
 
             rules.append(rule)
@@ -649,30 +652,37 @@ class RuleTree:
             rules += self.__get_rules_to_print_tree(idx_all_r, node.node_r, cur_depth + 1)
             return rules
 
+    # ------------------------------------------------------------------
+    # _prune_tree
+    # ------------------------------------------------------------------
     def _prune_tree(self):
 
-         while True:
+        while True:
 
-             tree_pruned = False
-             nodes_to_remove = list()
-             for node_id in self.__tree_structure:
-                 node_l, node_r = self.__tree_structure[node_id]
-                 if self._node_dict[node_l].is_leaf and self._node_dict[node_r].is_leaf and self._node_dict[node_l].label == \
-                         self._node_dict[node_r].label:
-                     self._make_leaf(self._node_dict[node_id])
-                     del self._node_dict[node_l]
-                     del self._node_dict[node_r]
-                     self._node_dict[node_id].node_l = None
-                     self._node_dict[node_id].node_r = None
-                     nodes_to_remove.append(node_id)
-                     tree_pruned = True
+            tree_pruned = False
+            nodes_to_remove = list()
+            for node_id in self.__tree_structure:
+                node_l, node_r = self.__tree_structure[node_id]
+                if (self._node_dict[node_l].is_leaf
+                        and self._node_dict[node_r].is_leaf
+                        and self._node_dict[node_l].label == self._node_dict[node_r].label):
+                    self._make_leaf(self._node_dict[node_id])
+                    del self._node_dict[node_l]
+                    del self._node_dict[node_r]
+                    self._node_dict[node_id].node_l = None
+                    self._node_dict[node_id].node_r = None
+                    nodes_to_remove.append(node_id)
+                    tree_pruned = True
 
-             if not tree_pruned:
-                 break
+            if not tree_pruned:
+                break
 
-             for node_id in nodes_to_remove:
-                 del self.__tree_structure[node_id]
+            for node_id in nodes_to_remove:
+                del self.__tree_structure[node_id]
 
+    # ------------------------------------------------------------------
+    # _get_rules
+    # ------------------------------------------------------------------
     def _get_rules(self):
 
         for node_id in self._node_dict:
@@ -722,6 +732,9 @@ class RuleTree:
 
         return self.__leaf_rule
 
+    # ------------------------------------------------------------------
+    # _compact_rules
+    # ------------------------------------------------------------------
     def _compact_rules(self):
         compact_rules = dict()
 
@@ -763,40 +776,78 @@ class RuleTree:
 
         return compact_rules
 
+    # ------------------------------------------------------------------
+    # _rules2str  helpers
+    # ------------------------------------------------------------------
+    def _feature_str(self, feat, coef, is_oblique):
+        """Restituisce la rappresentazione testuale della feature (o combinazione lineare)."""
+        if not is_oblique:
+            return "%s" % self.feature_names[feat]
+        parts = [
+            "%s %s" % (np.round(coef[i], self.precision), self.feature_names[feat[i]])
+            for i in range(len(feat))
+        ]
+        return " + ".join(parts)
+
+    def _threshold_str(self, thr, cat):
+        """Restituisce la rappresentazione testuale del threshold (con la precisione corretta)."""
+        if not cat:
+            return str(np.round(thr, self.precision))
+        s = str(np.round(thr, self.cat_precision))
+        if self.cat_precision == 0:
+            s = s.replace(".0", "")
+        return s
+
+    def _cond_str(self, cond):
+        """Converte una singola condizione (tupla) nella sua rappresentazione stringa."""
+        if len(cond) == 1:
+            return '%s' % cond[0]
+        feat, symb, thr, cat, is_oblique, coef = cond
+        feat_s = self._feature_str(feat, coef, is_oblique)
+        thr_s = self._threshold_str(thr, cat)
+        return "%s %s %s" % (feat_s, symb, thr_s)
+
+    # ------------------------------------------------------------------
+    # _rules2str
+    # ------------------------------------------------------------------
     def _rules2str(self):
         self.rules_s_ = dict()
 
         for leaf_id in self.rules_:
             rule = self.rules_[leaf_id]
-            self.rules_s_[leaf_id] = list()
-            for cond in rule:
-                if len(cond) == 1:
-                    cond_s = ('%s' % cond[0])
-                else:
-                    feat, symb, thr, cat, is_oblique, coef = cond
-
-                    if not is_oblique:
-                        feat_s = "%s" % self.feature_names[feat]
-                    else:
-                        feat_s = [
-                            "%s %s"
-                            % (np.round(coef[i], self.precision), self.feature_names[feat[i]])
-                            for i in range(len(feat))
-                        ]
-                        feat_s = " + ".join(feat_s)
-
-                    if not cat:
-                        cond_s = "%s %s %s" % (feat_s, symb, np.round(thr, self.precision))
-                    else:
-                        cond_s = "%s %s %s" % (feat_s, symb, np.round(thr, self.cat_precision))
-                        if self.cat_precision == 0:
-                            cond_s = cond_s.replace(".0", "")
-                self.rules_s_[leaf_id].append(cond_s)
-            antecedent = ' & '.join(self.rules_s_[leaf_id][:-1])
-            consequent = ' --> %s' % self.rules_s_[leaf_id][-1]
+            cond_strings = [self._cond_str(cond) for cond in rule]
+            antecedent = ' & '.join(cond_strings[:-1])
+            consequent = ' --> %s' % cond_strings[-1]
             self.rules_s_[leaf_id] = antecedent + consequent
+
         return self.rules_s_
 
+    # ------------------------------------------------------------------
+    # print_tree  helpers
+    # ------------------------------------------------------------------
+    def _split_feature_str(self, feat_list, coef_list, precision):
+        """Restituisce la rappresentazione testuale della feature per print_tree."""
+        if len(feat_list) == 1:
+            return "%s" % self.feature_names[feat_list[0]]
+        parts = [
+            "%s %s" % (np.round(coef_list[i], precision), self.feature_names[feat_list[i]])
+            for i in range(len(feat_list))
+        ]
+        return " + ".join(parts)
+
+    def _split_cond_str(self, feat_list, coef_list, thr, cat, precision, cat_precision):
+        """Restituisce la rappresentazione testuale della condizione di split per print_tree."""
+        feat_s = self._split_feature_str(feat_list, coef_list, precision)
+        if not cat:
+            return "%s <= %s" % (feat_s, np.round(thr, precision))
+        cond_s = "%s = %s" % (feat_s, np.round(thr, cat_precision))
+        if cat_precision == 0:
+            cond_s = cond_s.replace(".0", "")
+        return cond_s
+
+    # ------------------------------------------------------------------
+    # print_tree
+    # ------------------------------------------------------------------
     def print_tree(self, precision=2, cat_precision=0):
         nbr_features = self.__X.shape[1]
         rules = self.rules_to_tree_print_
@@ -810,21 +861,7 @@ class RuleTree:
             ident = "  " * depth
             if is_rule:
                 _, feat_list, coef_list, thr, cat, _ = rule
-                if len(feat_list) == 1:
-                    feat_s = "%s" % self.feature_names[feat_list[0]]
-                else:
-                    feat_s = [
-                        "%s %s"
-                        % (np.round(coef_list[i], precision), self.feature_names[feat_list[i]])
-                        for i in range(len(feat_list))
-                    ]
-                    feat_s = " + ".join(feat_s)
-                if not cat:
-                    cond_s = "%s <= %s" % (feat_s, np.round(thr, precision))
-                else:
-                    cond_s = "%s = %s" % (feat_s, np.round(thr, cat_precision))
-                    if cat_precision == 0:
-                        cond_s = cond_s.replace(".0", "")
+                cond_s = self._split_cond_str(feat_list, coef_list, thr, cat, precision, cat_precision)
                 s = "%s|-+ if %s:" % (ident, cond_s)
             else:
                 _, label, samples, support, node_id, _ = rule
@@ -833,4 +870,3 @@ class RuleTree:
             s_rules += "%s\n" % s
 
         return s_rules
-
