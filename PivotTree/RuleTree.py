@@ -8,7 +8,8 @@ from sklearn.decomposition import PCA
 from sklearn.preprocessing import LabelEncoder
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
-from discretization.discretization.discretizer import EntropyMDL
+# from discretization.discretization.discretizer import EntropyMDL, get_interval_distributions
+from discretization.discretization import EntropyMDL, get_interval_distributions
 from discretization.discretization.discretizer_regression import quantile_binning
 
 class ObliqueHouseHolderSplit:
@@ -148,7 +149,8 @@ class RuleTree:
             random_state: int = None,
             n_jobs: int = 1,
             verbose=False,
-            discretize: bool = False
+            discretize: bool = False,
+            precomputed_discretize_cuts: dict = None
     ):
         self.max_depth = max_depth
         self.max_nbr_nodes = max_nbr_nodes
@@ -168,6 +170,7 @@ class RuleTree:
         self.n_jobs = n_jobs
         self.verbose = verbose
         self.discretize = discretize
+        self.precomputed_discretize_cuts = precomputed_discretize_cuts
 
         random.seed(self.random_state)
 
@@ -193,8 +196,6 @@ class RuleTree:
         # Sostituisce i valori continui con il valore rappresentativo del bin.
         # Ritorna X_discretizzato
         X_disc = np.copy(X)
-        print(X_disc)
-        input()
 
         self.discretize_cuts_ = {}
         for feat in range(X.shape[1]):
@@ -417,7 +418,11 @@ class RuleTree:
         nbr_curr_nodes = 0
 
         # Discretizzazione se richiesta dal parametro
-        if self.discretize:
+        if self.precomputed_discretize_cuts is not None:
+            self.discretize_cuts_ = self.precomputed_discretize_cuts
+            self.discretize = True
+            X = self._apply_discretize_X(X)
+        elif self.discretize:
             X = self._discretize_X(X, y)
 
         self.__X = X

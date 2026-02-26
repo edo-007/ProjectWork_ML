@@ -13,6 +13,8 @@ from sklearn.metrics import pairwise_distances
 
 from distance_methods import NaivePairwiseDistance, LazyPairwiseDistance
 
+from discretization.discretization import EntropyMDL, get_interval_distributions, build_compact_dataset
+
 def pcolor(obj, title="Output", color=Back.GREEN):
     """
     Stampa un oggetto con un titolo e un colore di sfondo specifico.
@@ -213,38 +215,73 @@ class RandomRuleStumpForest:
         best_impurity = np.inf
         best_random_columns = None
 
-        # sub_matrix = None
 
-        for id in range(self.n_estimators):
+        compressed_data = []
+        if self.discretize:
+            for feat in range(X.shape[1]):
+                col_vals = X[:, feat]
+                if len(np.unique(col_vals)) < self.min_samples_split:
+                    continue
+
+                # CLASSIFICAZIONE =====================
+
+                # Logica generazione
+                mdl_discretizer = EntropyMDL()
+                cut_points = mdl_discretizer(col_vals, y)
+                cp, distributions = get_interval_distributions(col_vals, y, cut_points)
+                X_mini, y_mini, weights = build_compact_dataset(cp, distributions, strategy="midpoint")
+
+                # Store dei dati
+                compressed_data.append({
+                    # 'feature_idx': feat,
+                    'X_mini': X_mini,
+                    'y_mini': y_mini,
+                    'weights': weights,
+                    # 'cut_points': cut_points
+                })
+
+        for _ in range(self.n_estimators):
 
             # Generazione di un RuleTree ==========================
+            # Passiamo discretize=False per evitare che RuleTree rifaccia il binning
+            # Forniamo discretize_cuts_ parziali col suo sample di feature
             rt = RuleTree(max_depth = 1, 
                     prune_tree = False,
                     allow_oblique_splits = self.allow_oblique_splits, 
                     force_oblique_splits = self.force_oblique_splits,
                     max_oblique_features = self.max_oblique_features, 
                     random_state = random_sample_seed,
-                    discretize = self.discretize
+                    discretize = False 
                 )
 
+            # print(self.max_features)
+            # input()
             np.random.seed(random_sample_seed)
             random_columns = np.random.choice(range(X.shape[1]), 
                 size = self.max_features, 
                 replace = False
             )
+            
+            # Assegna taglie discrete precalcolate alla foresta
+            if global_cuts_ is not None:
+                rt.precomputed_discretize_cuts = {i: global_cuts_[col] for i, col in enumerate(random_columns) if col in global_cuts_}
+                rt.discretize = True # Fa scattare il salvataggio dei cuts in RuleTree, ma usa quelli precalcolati X_used
+            else:
+                rt.precomputed_discretize_cuts = None
 
             if random_sample_seed is not None:
                 random_sample_seed += 1
 
+            # Passa i numpy digitizzati in modo che Scikit-learn non spenda tempo in tagli inutili su continuous space
             if self.bootstrap == False:
-                rt.fit(X[: , random_columns], y)
+                rt.fit(X_used[: , random_columns], y)
             else:
                 np.random.seed(random_sample_seed)
                 random_rows = np.random.choice(range(X.shape[0]), size = self.max_samples)
                 if random_sample_seed is not None:
                     random_sample_seed += 1
 
-                rt.fit(X[np.ix_(random_rows, random_columns)], y[random_rows])
+                rt.fit(X_used[np.ix_(random_rows, random_columns)], y[random_rows])
 
             if len(rt._node_dict) > 1:
                 impurity_l = rt._node_dict[1].impurity
