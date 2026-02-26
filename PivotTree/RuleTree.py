@@ -8,90 +8,115 @@ from sklearn.decomposition import PCA
 from sklearn.preprocessing import LabelEncoder
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
-
 def prepare_data(X_original, max_nbr_values, max_nbr_values_cat):
+    """
+    Preprocessing dei dati prima di iniettarli nell'albero. 
+    Le operazioni principali sono:
+        - discretuzzazione (binning) delle variabili id input continue
+        - identificazione delle variabili categoriali
+    """
     X = np.copy(X_original)
     feature_values = dict()
-    n_features = X.shape[1]
-    is_categorical_feature = np.full_like(np.zeros(n_features, dtype=bool), False)
-    for feature in range(n_features):
-        values = np.unique(X[:, feature])
-        vals = None
-        if len(values) > max_nbr_values:
-            _, vals = np.histogram(values, bins=max_nbr_values)
-            values = [(vals[i] + vals[i + 1]) / 2 for i in range(len(vals) - 1)]
-        feature_values[feature] = values
 
-        if len(values) >= max_nbr_values_cat:
+    n_features = X.shape[1] # Numero colonne di X
+
+    is_categorical_feature = np.zeros(n_features, dtype=bool)
+
+    # print('max_nbr_values_cat')
+    # print(max_nbr_values_cat)
+    # print(max_nbr_values)
+
+    for feature in range(n_features):
+
+        col_values = np.unique(X[:, feature])
+        bin_edges = None
+        if len(col_values) > max_nbr_values:
+            # I valori unici sono troppi, assumo che la variabile sia continua 
+            # -> La raggruppo in un numero fisso di intervalli (*bins*)
+            _, bin_edges = np.histogram(col_values, bins=max_nbr_values)
+            # calcolo il punto medio per ogni intervallo 
+            col_values = [(bin_edges[i] + bin_edges[i + 1])/2 
+                for i in range(len(bin_edges) - 1)
+            ]
+
+        feature_values[feature] = col_values
+
+        if len(col_values) >= max_nbr_values_cat:  # WARNING:  INVERSO !
+
             is_categorical_feature[feature] = True
 
-            if vals is not None:
+            if bin_edges is not None:
                 for original_val_idx in range(X.shape[0]):
-                    for min_val, max_val, binned_val in zip(vals[:-1], vals[1:], values):
+                    for min_val, max_val, binned_val in zip(bin_edges[:-1], bin_edges[1:], col_values):
                         original_val = X[original_val_idx, feature]
                         if min_val < original_val < max_val:
                             X[original_val_idx, feature] = binned_val
                             break
 
+        # WARNING: QUindi durante l'apprendimento il comportamento di una 
+        # stessa featore potrebbe variare, passare da cat a continua o viceversa
+        # print(is_categorical_feature)
+        # print(X)
+
     return is_categorical_feature, X
 
 
-def is_verified_x_r_(x, rule, count_cond=False, relative_count=False):
-    verified = True
-    count_verified = 0
-    for cond in rule[:-1]:
-        feat, symb, thr, cat, is_oblique, coef = cond
-
-        if not is_oblique:
-            if cat:  # categorical
-                if symb == '=':
-                    verified = verified and x[feat] == thr
-                else:  # symb = '!='
-                    verified = verified and x[feat] != thr
-
-            else:  # continuous
-                if symb == '<=':
-                    verified = verified and x[feat] <= thr
-                else:  # symb = '>'
-                    verified = verified and x[feat] > thr
-        else:  # is oblique
-            if symb == '<=':
-                verified = verified and np.sum(x[feat] * coef) <= thr
-            else:  # symb = '>'
-                verified = verified and np.sum(x[feat] * coef) > thr
-
-        if verified:
-            count_verified += 1
-
-        if not verified and not count_cond:
-            return False
-
-    if count_cond:
-
-        if relative_count:
-            return count_verified / len(rule[:-1])
-
-        return count_verified
-
-    return verified
-
-
-def is_verified_r_(X, rule, count_cond=False, relative_count=False):
-    verified_list = list()
-    for x in X:
-        verified_list.append(is_verified_x_r_(x, rule, count_cond, relative_count))
-
-    verified_list = np.array(verified_list)
-    return verified_list
+# def is_verified_x_r_(x, rule, count_cond=False, relative_count=False):
+#     verified = True
+#     count_verified = 0
+#     for cond in rule[:-1]:
+#         feat, symb, thr, cat, is_oblique, coef = cond
+#
+#         if not is_oblique:
+#             if cat:  # categorical
+#                 if symb == '=':
+#                     verified = verified and x[feat] == thr
+#                 else:  # symb = '!='
+#                     verified = verified and x[feat] != thr
+#
+#             else:  # continuous
+#                 if symb == '<=':
+#                     verified = verified and x[feat] <= thr
+#                 else:  # symb = '>'
+#                     verified = verified and x[feat] > thr
+#         else:  # is oblique
+#             if symb == '<=':
+#                 verified = verified and np.sum(x[feat] * coef) <= thr
+#             else:  # symb = '>'
+#                 verified = verified and np.sum(x[feat] * coef) > thr
+#
+#         if verified:
+#             count_verified += 1
+#
+#         if not verified and not count_cond:
+#             return False
+#
+#     if count_cond:
+#
+#         if relative_count:
+#             return count_verified / len(rule[:-1])
+#
+#         return count_verified
+#
+#     return verified
 
 
-def is_verified(X, rules, count_cond=False, relative_count=False):
-    verified_list = list()
-    for leaf, rule in rules.items():
-        verified_list.append(is_verified_r_(X, rule, count_cond, relative_count))
+# def is_verified_r_(X, rule, count_cond=False, relative_count=False):
+#     verified_list = list()
+#     for x in X:
+#         verified_list.append(is_verified_x_r_(x, rule, count_cond, relative_count))
+#
+#     verified_list = np.array(verified_list)
+#     return verified_list
 
-    verified_list = np.array(verified_list).T
-    return verified_list
+
+# def is_verified(X, rules, count_cond=False, relative_count=False):
+#     verified_list = list()
+#     for leaf, rule in rules.items():
+#         verified_list.append(is_verified_r_(X, rule, count_cond, relative_count))
+#
+#     verified_list = np.array(verified_list).T
+#     return verified_list
 
 
 class ObliqueHouseHolderSplit:
@@ -125,10 +150,11 @@ class ObliqueHouseHolderSplit:
 
         n_features = X.shape[1]
 
+        # Trova la dimensione dei dati in cui sono maggiormente allungati
         self.pca = PCA(n_components=1)
         self.pca.fit(X)
-
         self.dominant_ev = self.pca.components_[0]
+
         I = np.diag(np.ones(n_features))
 
         diff_w_means = np.sqrt(((I - self.dominant_ev) ** 2).sum(axis=1))
@@ -141,6 +167,7 @@ class ObliqueHouseHolderSplit:
         e_vector = np.zeros(n_features)
         e_vector[idx_max_diff] = 1.0
         self.u_weights = (e_vector - self.dominant_ev) / norm(e_vector - self.dominant_ev)
+
 
         if self.max_oblique_features < n_features:
             idx_w = np.argpartition(np.abs(self.u_weights), -self.max_oblique_features)[-self.max_oblique_features:]
@@ -206,6 +233,9 @@ class RuleTreeNode:
         self.is_oblique = is_oblique
         self.parent_id = parent_id
 
+
+from sklearn.tree import plot_tree
+from matplotlib import pyplot as plt
 
 class RuleTree:
 
@@ -299,6 +329,9 @@ class RuleTree:
         nbr_curr_nodes = 0
 
         res = prepare_data(X, self.max_nbr_values, self.max_nbr_values_cat)
+        # print(y)
+        # print('------ fit ruletree')
+        # input()
         self.is_categorical_feature, X = res
 
         self.__X = X
@@ -341,6 +374,12 @@ class RuleTree:
                 raise Exception('Unknown model %s' % self.model_type)
 
             clf.fit(self.__X[idx_iter], self.__y[idx_iter])
+
+            # plot_tree(clf)
+            # plt.show()
+            # input()
+
+
             labels = clf.apply(self.__X[idx_iter])
             # y_pred = clf.predict(self.__X[idx_iter])
 
@@ -388,13 +427,6 @@ class RuleTree:
 
                     if olq_fit_result == 'no_variance':
                       is_oblique = False
-
-            #labels = clf.apply(self.__X[idx_iter])
-            #y_pred = clf.predict(self.__X[idx_iter])
-            #if len(np.unique(labels)) == 1 or len(np.unique(y_pred)) == 1:
-            #    self._make_leaf(node)
-            #    nbr_curr_nodes += 1
-            #    continue
 
             labels = clf.apply(self.__X[idx_iter])
             y_pred = clf.predict(self.__X[idx_iter])

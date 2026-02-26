@@ -169,25 +169,69 @@ class RandomRuleStumpForest:
         self.best_estimator_ = None
         self.best_random_columns_ = None
 
+    # fit non convenzionale
     def fit(self, X,y):
+        """
+        Addestra un insieme di "stump" decisionali casuali e conserva il migliore.
 
-        pcolor("Fitting RandomRuleStumpForest...", title="")
+        Questo metodo implementa una ricerca randomizzata per lo split (taglio) ottimale. 
+        Addestra `n_estimators` alberi `RuleTree` indipendenti (di profondità 1), 
+        ciascuno su un sottoinsieme casuale di feature (Random Subspace Method) e, 
+        se `bootstrap` è True, su un sottoinsieme di campioni. 
+
+        Lo stimatore che ottiene lo split con l'impurità ponderata più bassa viene 
+        salvato come miglior stimatore in assoluto.
+
+        Parametri
+        ----------
+        X : array-like di forma (n_campioni, n_feature)
+            I campioni di input per l'addestramento.
+        y : array-like di forma (n_campioni,)
+            I valori target (etichette di classe).
+
+        Valori Restituiti
+        -------
+        self : object
+            Restituisce l'istanza stessa.
+
+        Attributi Impostati
+        --------------
+        best_estimator_ : RuleTree
+            Il singolo "stump" (alberello) che ha ottenuto l'impurità più bassa tra 
+            tutti i tentativi effettuati.
+        best_random_columns_ : ndarray di int
+            Gli indici specifici delle colonne (feature) utilizzate per addestrare 
+            il `best_estimator_`.
+        """
 
         random_sample_seed = self.random_state
+
         estimators = {}
-        _, best_estimator, best_impurity, best_random_columns = None, None, np.inf, None
+        best_estimator = None 
+        best_impurity = np.inf
+        best_random_columns = None
+
         # sub_matrix = None
 
         for id in range(self.n_estimators):
 
-            rt = RuleTree(max_depth = 1, prune_tree = False,
-                    allow_oblique_splits = self.allow_oblique_splits, force_oblique_splits = self.force_oblique_splits,
-                    max_oblique_features = self.max_oblique_features, random_state = self.random_state)
-
+            rt = RuleTree(max_depth = 1, 
+                    prune_tree = False,
+                    allow_oblique_splits = self.allow_oblique_splits, 
+                    force_oblique_splits = self.force_oblique_splits,
+                    max_oblique_features = self.max_oblique_features, 
+                    random_state = random_sample_seed
+                )
             
             np.random.seed(random_sample_seed)
-            random_columns = np.random.choice(range(X.shape[1]), size = self.max_features, replace = False)
-            if random_sample_seed != None:
+
+            random_columns = np.random.choice(range(X.shape[1]), 
+                size = self.max_features, 
+                replace = False
+            )
+
+
+            if random_sample_seed is not None:
                 random_sample_seed += 1
 
             if self.bootstrap == False:
@@ -195,11 +239,10 @@ class RandomRuleStumpForest:
             else:
                 np.random.seed(random_sample_seed)
                 random_rows = np.random.choice(range(X.shape[0]), size = self.max_samples)
-                if random_sample_seed != None:
+                if random_sample_seed is not None:
                     random_sample_seed += 1
         
-
-                rt.fit(X[: , random_columns][random_rows], y[random_rows])
+                rt.fit(X[np.ix_(random_rows, random_columns)], y[random_rows])
 
             if len(rt._node_dict) > 1:
                 impurity_l = rt._node_dict[1].impurity
@@ -211,17 +254,14 @@ class RandomRuleStumpForest:
 
                 impurity_ob = l_samples / nbr_samples * impurity_l + r_samples / nbr_samples * impurity_r
 
-                #print(id, random_columns, impurity_ob)
-
                 if impurity_ob < best_impurity:
                     best_impurity = impurity_ob
                     best_estimator = rt
-                    best_id = id
                     best_random_columns = random_columns
-                    sub_matrix = X[:, random_columns]
+                    # sub_matrix = X[:, random_columns]
+                    # best_id = id
 
-                if self.save_trees:
-                    estimators[id] = rt
+                if self.save_trees: estimators[id] = rt
 
             else: continue
 
@@ -319,6 +359,13 @@ class PivotTree:
             bootstrap: bool = False,
             max_samples_approximation: int = 100,
 
+            # Subsampled Split Finding:
+            # Se il nodo ha piu' di split_subsample_min campioni, fitta lo stump
+            # solo su un sotto-campione (ratio * N_nodo), poi applica lo split
+            # trovato a tutti i campioni calcolando distanze solo verso il pivot scelto.
+            split_subsample_ratio: float = None,   # None = disattivato, es. 0.3 = 30%
+            split_subsample_min: int = 100,         # sotto questa soglia, usa tutti
+
     ):
 
         self.max_depth = max_depth
@@ -357,7 +404,10 @@ class PivotTree:
         self.n_estimators = n_estimators
         self.bootstrap = bootstrap
         self.max_samples_approximation = max_samples_approximation
-        # self.processPoolExecutor = None
+
+        self.split_subsample_ratio = split_subsample_ratio
+        self.split_subsample_min = split_subsample_min
+
         random.seed(self.random_state)
 
         self.__X = None
@@ -465,14 +515,7 @@ class PivotTree:
         self.__X = X
         self.__y = y
 
-        if self.distance_matrix == None:
-            # @matrix_explanation (find_medoids)
-            # Creazione della matrice delle distanze completa.
-            # Forma: (N, N) dove N = numero totale di campioni nel dataset.
-            # Cella [i,j]: distanza tra il campione i e il campione j calcolata con self.pairwise_metric.
-            #
-            # Questa matrice viene riutilizzata durante tutto il fit per evitare ricalcoli.
-            # self.distance_matrix = NaivePairwiseDistance(self.__X, metric=self.pairwise_metric)
+        if self.distance_matrix is None:
             self.distance_matrix = LazyPairwiseDistance(self.__X, metric=self.pairwise_metric)
         else: pass
 
@@ -491,6 +534,9 @@ class PivotTree:
         nbr_curr_nodes = 0
 
         res = prepare_data(X, self.max_nbr_values, self.max_nbr_values_cat)
+        # print('------ find_med')
+        # input()
+
         self.is_categorical_feature, X = res
 
         self.__X = X
@@ -500,7 +546,6 @@ class PivotTree:
 
         while len(self.__queue) > 0:
             # check on the numbers of nodes
-
             idx_iter, node_depth, node = self.__queue.pop(0)
             nbr_samples = len(idx_iter)
 
@@ -527,58 +572,25 @@ class PivotTree:
 
             all_type_pivots = (np.concatenate([idxs_pivots, idxs_medoids])).astype(int)
 
-            # @matrix_explanation (fit)
-            # Forma: (num_campioni_nodo, num_pivot_totali) — matrice RETTANGOLARE.
-            # Righe: tutti i campioni nel nodo corrente (idx_iter, tutte le classi).
-            # Colonne: i pivot selezionati (discriminativi + medoidi/descrittivi).
-            # Cella [i,j]: distanza tra il campione i del nodo e il pivot j.
-            # Scopo: questo è lo SPAZIO DELLE FEATURE RIDOTTO su cui viene addestrato
-            #        il DecisionTreeClassifier per decidere lo split del nodo del PivotTree.
-            #        Ogni pivot diventa una "feature" e il suo valore è la distanza dal campione.
-            # X_reduced = (self.distance_matrix[np.ix_(idx_iter, all_type_pivots)])
-            X_reduced = self.distance_matrix[idx_iter, all_type_pivots]
+            # ── Fit dello split ──
+            #
+            # _fit_node_split(clf, idx_iter, all_type_pivots, nbr_samples)
+            # ├── se subsampling attivo → _fit_split_subsampled(...)
+            # │   ├── 1: campionamento stratificato
+            # │   ├── 2: fit stump su sotto-campione (s×P distanze)
+            # │   ├── _try_oblique_split(...)
+            # │   └── 3: applica a tutti (N×1 distanze)
+            # │
+            # └── altrimenti → _fit_split_full(...)
+            #     ├── fit stump su tutti (N×P distanze)
+            #     ├── _try_oblique_split(...)
+            #     └── apply labels
+            # ─────────────────────────────────────────────────────────────
+            clf, labels, is_oblique = self._fit_node_split(
+                clf, idx_iter, all_type_pivots, nbr_samples
+            )
 
-            clf.fit(X_reduced, self.__y[idx_iter]) # fit decision tree
-            labels = clf.apply(X_reduced)
-
-            is_oblique = False
-            if self.allow_oblique_splits:
-                olq_clf = ObliqueHouseHolderSplit(
-                    max_oblique_features=self.max_oblique_features,
-                    min_samples_leaf=self.min_samples_leaf,
-                    min_samples_split=self.min_samples_split,
-                    random_state=self.random_state,
-
-                ) # obl_fitting = olq_clf.fit(X_reduced, self.__y[idx_iter]) #fit oblique tree
-                if olq_clf.oblq_clf is not None:
-                  #if oblq_clf is not NONE, meaning we have successfully done the split,
-                  # then perform the comparison with the splits, otherwise use the decision tree split
-
-                  labels_ob = olq_clf.apply(X_reduced)
-
-                  vals, counts = np.unique(labels, return_counts=True)
-                  if len(vals) == 1:
-                      impurity_ap = np.inf
-                  else:
-                      impurity_l = clf.tree_.impurity[1]
-                      impurity_r = clf.tree_.impurity[2]
-                      impurity_ap = counts[0] / nbr_samples * impurity_l + counts[1] / nbr_samples * impurity_r
-
-                  vals, counts = np.unique(labels_ob, return_counts=True)
-                  if len(vals) == 1:
-                      impurity_ob = np.inf
-                  else:
-                      impurity_l_ob = olq_clf.oblq_clf.tree_.impurity[1]
-                      impurity_r_ob = olq_clf.oblq_clf.tree_.impurity[2]
-                      impurity_ob = counts[0] / nbr_samples * impurity_l_ob + counts[1] / nbr_samples * impurity_r_ob
-
-                  if self.force_oblique_splits or impurity_ob < impurity_ap:   # acc_olq > acc_par:
-                      
-                      clf = olq_clf
-                      is_oblique = True
-
-            labels = clf.apply(X_reduced)
-
+            # ── Check unicità split ──
             if len(np.unique(labels)) == 1:
                 print('Unique labels found')
                 self._make_leaf(node)
@@ -673,7 +685,6 @@ class PivotTree:
         y_curr = self.__y[idx_iter] # current node samples
 
         for class_label in set(y_curr):
-
             mask = (y_curr == class_label)
 
             idxs_candidate_pivots = np.array(idx_iter)[mask]  # get indexs of same class elements considering `idx_iter`
@@ -686,6 +697,8 @@ class PivotTree:
             # Scopo: viene passata a un decision stump che sceglie la COLONNA (= candidato pivot)
             #        che meglio separa la classe corrente dalle altre, basandosi sulla distanza.
             sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
+
+            # print(sub_matrix_class.shape)
 
             force_axis = False
 
@@ -701,9 +714,9 @@ class PivotTree:
                                         allow_oblique_splits = True, 
                                         force_oblique_splits = True, 
                                         prune_tree = False
-                    )
-
+                                )
                     forest_obl.fit(sub_matrix_class, y_curr)
+
                     model_obl, best_random_columns_selected = forest_obl.best_estimator_, forest_obl.best_random_columns_
                     olq_root_node = model_obl._node_dict[0]
 
@@ -715,22 +728,26 @@ class PivotTree:
                     sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
                 
                 else:
-                    model_obl = RuleTree(max_depth=1, random_state = random_state,
-                                allow_oblique_splits = True, force_oblique_splits = True,
-                                max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True)
-
+                    model_obl = RuleTree(max_depth=1, 
+                                        max_oblique_features = self.pivot_oblique_choice_features, 
+                                        random_state = random_state,
+                                        allow_oblique_splits = True, 
+                                        force_oblique_splits = True,
+                                        prune_tree = True
+                                )
                     model_obl.fit(sub_matrix_class, y_curr) #if no variance, this will be a decision tree split
+
                     olq_root_node = model_obl._node_dict[0]
 
                 if olq_root_node.is_oblique == True:
                     model = model_obl
-
-                else:
-                    force_axis = True
+                else: force_axis = True
 
 
             if (self.pivot_oblique_choice_features is None) or (force_axis == True):
                 # --------- Decido di effettuare tagli NON Obliqui ------------------------
+                print("Tagli NON Obliqui")
+
 
                 if self.approximation and (len(idx_iter) > self.max_samples_approximation):
             
@@ -817,6 +834,150 @@ class PivotTree:
                 random_state=self.random_state,
             )
         else: raise Exception('Unknown model %s' % self.model_type)
+
+    def _fit_node_split(self, clf, idx_iter, all_type_pivots, nbr_samples):
+        """Fitta lo stump per trovare lo split del nodo corrente.
+
+        Se split_subsample_ratio e' attivo e il nodo e' abbastanza grande,
+        usa il Subsampled Split Finding:
+          1. Campiona stratificato s << N punti
+          2. Fitta lo stump su s punti (costo: s x P distanze)
+          3. Estrae feature/threshold dallo stump
+          4. Applica la soglia a TUTTI gli N punti (costo: N x 1 distanze)
+
+        Costo totale: s x P + N x 1  vs  N x P  senza subsampling.
+
+        :param clf:              Classificatore (DecisionTreeClassifier, max_depth=1)
+        :param idx_iter:         Indici globali dei campioni nel nodo, shape (N,)
+        :param all_type_pivots:  Indici globali dei pivot (disc. + medoidi)
+        :param nbr_samples:      len(idx_iter)
+
+        :return: (clf, labels, is_oblique)
+                 - clf:         Classificatore fittato (stump o obliquo)
+                 - labels:      Array di assegnazione (1=sx, 2=dx), shape (N,)
+                 - is_oblique:  True se lo split obliquo ha vinto
+        """
+        use_subsampling = (
+            self.split_subsample_ratio is not None
+            and nbr_samples > self.split_subsample_min
+        )
+
+        if use_subsampling:
+            clf, labels, is_oblique = self._fit_split_subsampled(
+                clf, idx_iter, all_type_pivots, nbr_samples
+            )
+        else:
+            clf, labels, is_oblique = self._fit_split_full(
+                clf, idx_iter, all_type_pivots, nbr_samples
+            )
+
+        return clf, labels, is_oblique
+
+    def _fit_split_full(self, clf, idx_iter, all_type_pivots, nbr_samples):
+        """Percorso standard: fitta lo stump su TUTTI i campioni del nodo.
+
+        Costo: N x P distanze.
+        """
+        X_reduced = self.distance_matrix[idx_iter, all_type_pivots]
+        clf.fit(X_reduced, self.__y[idx_iter])
+
+        is_oblique, clf = self._try_oblique_split(clf, X_reduced, nbr_samples)
+
+        labels = clf.apply(X_reduced)
+        return clf, labels, is_oblique
+
+    def _fit_split_subsampled(self, clf, idx_iter, all_type_pivots, nbr_samples):
+        """Subsampled Split Finding: fitta su un sotto-campione, applica a tutti.
+
+        Fasi:
+          1. Campionamento stratificato di s punti
+          2. Fit dello stump su s punti (s x P distanze)
+          3. Applicazione a tutti gli N punti (N x 1 distanze per il pivot scelto)
+        """
+        # Costo totale: s x P + N x 1  (vs N x P senza subsampling).
+
+        # ── Fase 1: Sotto-campione stratificato ──
+        s = max(
+            self.min_samples_split * 2,
+            int(nbr_samples * self.split_subsample_ratio)
+        )
+        s = min(s, nbr_samples)
+
+        y_node = self.__y[idx_iter]
+        rng = np.random.RandomState(self.random_state)
+
+        sub_mask = np.zeros(nbr_samples, dtype=bool)
+
+        for cls in np.unique(y_node):
+            cls_idxs = np.where(y_node == cls)[0]
+            n_cls = max(1, int(len(cls_idxs) * s / nbr_samples))
+            n_cls = min(n_cls, len(cls_idxs))
+            chosen = rng.choice(cls_idxs, size=n_cls, replace=False)
+            sub_mask[chosen] = True
+
+        idx_sub = idx_iter[sub_mask]
+
+        # ── Fase 2: Fit stump sul sotto-campione ──
+        X_reduced_sub = self.distance_matrix[idx_sub, all_type_pivots]
+        clf.fit(X_reduced_sub, self.__y[idx_sub])
+
+        is_oblique, clf = self._try_oblique_split(clf, X_reduced_sub, len(idx_sub))
+
+        # ── Fase 3: Applica a tutti gli N punti ──
+        if not is_oblique:
+            split_feature = clf.tree_.feature[0]
+            threshold = clf.tree_.threshold[0]
+            split_pivot_idx = all_type_pivots[split_feature]
+
+            # UNA sola colonna: N x 1 distanze (anziche' N x P)
+            d_col = self.distance_matrix[idx_iter, [split_pivot_idx]].ravel()
+            labels = np.where(d_col <= threshold, 1, 2).astype(int)
+        else:
+            # Obliquo: serve la matrice completa per la trasformazione
+            X_reduced_full = self.distance_matrix[idx_iter, all_type_pivots]
+            labels = clf.apply(X_reduced_full)
+
+        return clf, labels, is_oblique
+
+    def _try_oblique_split(self, clf, X_reduced, n_samples):
+        """Confronta lo split axis-aligned con uno obliquo, restituisce il migliore.
+
+        :param clf:       Stump axis-aligned gia' fittato
+        :param X_reduced: Matrice distanze su cui valutare
+        :param n_samples: Numero di campioni
+        :return: (is_oblique, best_clf)
+        """
+        is_oblique = False
+        if not self.allow_oblique_splits:
+            return is_oblique, clf
+
+        olq_clf = ObliqueHouseHolderSplit(
+            max_oblique_features=self.max_oblique_features,
+            min_samples_leaf=self.min_samples_leaf,
+            min_samples_split=self.min_samples_split,
+            random_state=self.random_state,
+        )
+        if olq_clf.oblq_clf is None:
+            return is_oblique, clf
+
+        labels_ap = clf.apply(X_reduced)
+        labels_ob = olq_clf.apply(X_reduced)
+
+        vals, counts = np.unique(labels_ap, return_counts=True)
+        impurity_ap = np.inf if len(vals) == 1 else (
+            counts[0] / n_samples * clf.tree_.impurity[1] +
+            counts[1] / n_samples * clf.tree_.impurity[2])
+
+        vals, counts = np.unique(labels_ob, return_counts=True)
+        impurity_ob = np.inf if len(vals) == 1 else (
+            counts[0] / n_samples * olq_clf.oblq_clf.tree_.impurity[1] +
+            counts[1] / n_samples * olq_clf.oblq_clf.tree_.impurity[2])
+
+        if self.force_oblique_splits or impurity_ob < impurity_ap:
+            clf = olq_clf
+            is_oblique = True
+
+        return is_oblique, clf
 
     def _should_stop(self, idx_iter, nbr_curr_nodes, node_depth):
         """
@@ -1156,7 +1317,6 @@ class PivotTree:
 
         else:
             clf = node.clf
-
            
             idxs_pivots = np.concatenate([node.discriminative_pivot_indexes, node.descriptive_pivot_indexes])
 
