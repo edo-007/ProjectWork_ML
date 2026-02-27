@@ -216,11 +216,19 @@ class RandomRuleStumpForest:
         best_random_columns = None
 
 
-        compressed_data = []
+        compressed_column_data = []
         if self.discretize:
-            for feat in range(X.shape[1]):
+            n_features = X.shape[1]
+            n_samples = X.shape[0]
+            print(f"\n>>> [DEBUG] Discretizing {n_features} features × {n_samples} samples ...")
+            start_time_discr = time.time()
+            for feat in range(n_features):
+                feat_start = time.time()
                 col_vals = X[:, feat]
-                if len(np.unique(col_vals)) < self.min_samples_split:
+                n_unique = len(np.unique(col_vals))
+                if n_unique < self.min_samples_split:
+                    if feat < 5 or feat % 20 == 0:
+                        print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals < min_samples_split={self.min_samples_split}, SKIP")
                     continue
 
                 # CLASSIFICAZIONE =====================
@@ -231,74 +239,89 @@ class RandomRuleStumpForest:
                 cp, distributions = get_interval_distributions(col_vals, y, cut_points)
                 X_mini, y_mini, weights = build_compact_dataset(cp, distributions, strategy="midpoint")
 
+                feat_elapsed = time.time() - feat_start
+                if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
+                    print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals, {len(cut_points)} cuts, took {feat_elapsed:.3f}s")
+
                 # Store dei dati
-                compressed_data.append({
-                    # 'feature_idx': feat,
+                compressed_column_data.append({
+                    'feature_idx': feat,
                     'X_mini': X_mini,
                     'y_mini': y_mini,
                     'weights': weights,
                     # 'cut_points': cut_points
                 })
+            total_discr = time.time() - start_time_discr
+            print(f">>> [DEBUG] Discretization DONE: {len(compressed_column_data)} features kept in {total_discr:.2f}s")
 
         for _ in range(self.n_estimators):
 
             # Generazione di un RuleTree ==========================
             # Passiamo discretize=False per evitare che RuleTree rifaccia il binning
             # Forniamo discretize_cuts_ parziali col suo sample di feature
-            rt = RuleTree(max_depth = 1, 
+            rt = RuleTree(
+                    max_depth = 1, 
                     prune_tree = False,
                     allow_oblique_splits = self.allow_oblique_splits, 
                     force_oblique_splits = self.force_oblique_splits,
                     max_oblique_features = self.max_oblique_features, 
                     random_state = random_sample_seed,
-                    discretize = False 
                 )
 
-            # print(self.max_features)
-            # input()
             np.random.seed(random_sample_seed)
-            random_columns = np.random.choice(range(X.shape[1]), 
-                size = self.max_features, 
-                replace = False
-            )
-            
-            # Assegna taglie discrete precalcolate alla foresta
-            if global_cuts_ is not None:
-                rt.precomputed_discretize_cuts = {i: global_cuts_[col] for i, col in enumerate(random_columns) if col in global_cuts_}
-                rt.discretize = True # Fa scattare il salvataggio dei cuts in RuleTree, ma usa quelli precalcolati X_used
+
+            # --- NUOVA LOGICA: Uso dei dati compressi (se disponibili)
+
+            # print(self.discretize)
+            # print(len(compressed_column_data))
+
+            if self.discretize and len(compressed_column_data) > 0:
+
+                # Scelta indice random
+                chosen_dict_idx = np.random.choice(len(compressed_column_data))
+                if random_sample_seed is not None: random_sample_seed += 1
+                
+                # Estrai i dati compressi
+                chosen_data = compressed_column_data[chosen_dict_idx]
+                X_mini = chosen_data['X_mini']
+                y_mini = chosen_data['y_mini']
+                weights = chosen_data['weights']
+                feat_idx = chosen_data['feature_idx'] # Assicurati di salvarlo prima!
+                
+                # Imposta random_columns come un array di un solo elemento
+                random_columns = np.array([feat_idx])
+                
+                # Fit sui dati mini. 
+                # NOTA BENE: il tuo RuleTree deve supportare i pesi!
+                rt.fit(X_mini, y_mini, weights)
+
+            # --- VECCHIA LOGICA: Esecuzione standard su X ---
             else:
-                rt.precomputed_discretize_cuts = None
+                random_columns = np.random.choice(range(X.shape[1]), 
+                    size = self.max_features, 
+                    replace = False
+                )
+                if random_sample_seed is not None: random_sample_seed += 1
 
-            if random_sample_seed is not None:
-                random_sample_seed += 1
+                if not self.bootstrap:
+                    rt.fit(X[: , random_columns], y)
+                else:
+                    np.random.seed(random_sample_seed)
+                    random_rows = np.random.choice(range(X.shape[0]), size = self.max_samples)
+                    if random_sample_seed is not None:
+                        random_sample_seed += 1
 
-            # Passa i numpy digitizzati in modo che Scikit-learn non spenda tempo in tagli inutili su continuous space
-            if self.bootstrap == False:
-                rt.fit(X_used[: , random_columns], y)
-            else:
-                np.random.seed(random_sample_seed)
-                random_rows = np.random.choice(range(X.shape[0]), size = self.max_samples)
-                if random_sample_seed is not None:
-                    random_sample_seed += 1
+                    rt.fit(X[np.ix_(random_rows, random_columns)], y[random_rows])
 
-                rt.fit(X_used[np.ix_(random_rows, random_columns)], y[random_rows])
-
-            if len(rt._node_dict) > 1:
-                impurity_l = rt._node_dict[1].impurity
-                impurity_r = rt._node_dict[2].impurity
-
-                l_samples = rt._node_dict[1].samples
-                r_samples = rt._node_dict[2].samples
-                nbr_samples = l_samples + r_samples
-
-                impurity_ob = l_samples / nbr_samples * impurity_l + r_samples / nbr_samples * impurity_r
-
-                if impurity_ob < best_impurity:
-                    best_impurity = impurity_ob
-                    best_estimator = rt
-                    best_random_columns = random_columns
-
-            else: continue
+            # =====================================================
+            # Valutazione dello split
+            impurity_ob = rt.get_split_impurity()
+            if impurity_ob < 0:
+                continue
+            elif impurity_ob < best_impurity:
+                best_estimator = rt
+                best_impurity = impurity_ob
+                best_random_columns = random_columns
 
         self.best_estimator_ = best_estimator
         self.best_random_columns_ = best_random_columns
@@ -726,10 +749,9 @@ class PivotTree:
             # Colonne: solo i campioni della classe 'class_label' (idxs_candidate_pivots, i candidati pivot).
             # Cella [i,j]: distanza tra il campione i (qualsiasi classe) e il candidato pivot j (classe corrente).
             # Scopo: viene passata a un decision stump che sceglie la COLONNA (= candidato pivot)
-            #        che meglio separa la classe corrente dalle altre, basandosi sulla distanza.
             sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
 
-            # print(sub_matrix_class.shape)
+            print(f"  [choose_pivot_fast] class={class_label}, sub_matrix_class shape={sub_matrix_class.shape}")
 
             force_axis = False
 
@@ -737,6 +759,8 @@ class PivotTree:
                 # --------- Decido di effettuare tagli (potenzialmente) Obliqui ------------------------
 
                 if self.approximation and (len(idx_iter) > self.max_samples_approximation):
+                    print(f"    [DEBUG] Oblique forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
+                    _t0 = time.time()
 
                     forest_obl = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
                                         max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), 
@@ -745,9 +769,10 @@ class PivotTree:
                                         allow_oblique_splits = True, 
                                         force_oblique_splits = True, 
                                         prune_tree = False,
-                                        discretize = self.discretize
+                                        discretize=self.discretize
                                 )
                     forest_obl.fit(sub_matrix_class, y_curr)
+                    print(f"    [DEBUG] Oblique forest for class={class_label} took {time.time()-_t0:.2f}s")
 
                     model_obl, best_random_columns_selected = forest_obl.best_estimator_, forest_obl.best_random_columns_
                     olq_root_node = model_obl._node_dict[0]
@@ -760,13 +785,13 @@ class PivotTree:
                     sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
                 
                 else:
+                    print("SHYSG")
                     model_obl = RuleTree(max_depth=1, 
                                         max_oblique_features = self.pivot_oblique_choice_features, 
                                         random_state = random_state,
                                         allow_oblique_splits = True, 
                                         force_oblique_splits = True,
                                         prune_tree = True,
-                                        discretize = self.discretize
                                 )
                     model_obl.fit(sub_matrix_class, y_curr) #if no variance, this will be a decision tree split
 
@@ -783,6 +808,8 @@ class PivotTree:
 
 
                 if self.approximation and (len(idx_iter) > self.max_samples_approximation):
+                    print(f"    [DEBUG] Axis forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
+                    _t0 = time.time()
             
                     forest_axis = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
                                         max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), bootstrap = self.bootstrap,
@@ -791,6 +818,7 @@ class PivotTree:
                                         discretize = self.discretize)
 
                     forest_axis.fit(sub_matrix_class, y_curr)
+                    print(f"    [DEBUG] Axis forest for class={class_label} took {time.time()-_t0:.2f}s")
                     model_axis, best_random_columns_selected = forest_axis.best_estimator_, forest_axis.best_random_columns_
                     model = model_axis
 
@@ -800,14 +828,14 @@ class PivotTree:
                     # ristretto al sottoinsieme di colonne selezionato dalla RandomRuleStumpForest.
                     # Forma: (num_campioni_nodo, num_colonne_selezionate) — matrice RETTANGOLARE ridotta.
                     sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
-            
 
                 else:
 
                     model_axis = RuleTree(max_depth=1, random_state = random_state,
                                 allow_oblique_splits = False, force_oblique_splits = False,
                                 max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True,
-                                discretize = self.discretize)
+                                # discretize = self.discretize
+                        )
 
                     model = model_axis
 

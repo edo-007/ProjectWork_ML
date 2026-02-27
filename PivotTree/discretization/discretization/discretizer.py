@@ -148,11 +148,11 @@ class EntropyMDL:
         delta = np.log2(3 ** k - 2) - (k * ES - k1 * best_ES1 - k2 * best_ES2)
         mdl_thresh = (np.log2(N - 1) + delta) / N
 
-        if N > 1 and best_gain > mdl_thresh:
+        if N > 1 and best_gain > mdl_thresh and best_cut > 0 and best_cut < N:
             left = cls._entropy_discretize_sorted(x[:best_cut], y[:best_cut], force)
             right = cls._entropy_discretize_sorted(x[best_cut:], y[best_cut:], force)
             return left + [best_cut] + [i + best_cut for i in right]
-        elif force:
+        elif force and best_cut > 0 and best_cut < N:
             return [best_cut]
         else:
             return []
