@@ -13,7 +13,7 @@ from sklearn.metrics import pairwise_distances
 
 from distance_methods import NaivePairwiseDistance, LazyPairwiseDistance
 
-from discretization.discretization import EntropyMDL, get_interval_distributions, build_compact_dataset
+from discretization.discretization import EntropyMDLNumba as EntropyMDL, get_interval_distributions, build_compact_dataset
 
 def pcolor(obj, title="Output", color=Back.GREEN):
     """
@@ -220,21 +220,21 @@ class RandomRuleStumpForest:
         if self.discretize:
             n_features = X.shape[1]
             n_samples = X.shape[0]
-            print(f"\n>>> [DEBUG] Discretizing {n_features} features × {n_samples} samples ...")
+            # print(f"\n>>> [DEBUG] Discretizing {n_features} features × {n_samples} samples ...")
             start_time_discr = time.time()
             for feat in range(n_features):
                 feat_start = time.time()
                 col_vals = X[:, feat]
                 n_unique = len(np.unique(col_vals))
                 if n_unique < self.min_samples_split:
-                    if feat < 5 or feat % 20 == 0:
-                        print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals < min_samples_split={self.min_samples_split}, SKIP")
+                    # if feat < 5 or feat % 20 == 0:
+                        # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals < min_samples_split={self.min_samples_split}, SKIP")
                     continue
 
                 # CLASSIFICAZIONE =====================
 
                 # Logica generazione
-                mdl_discretizer = EntropyMDL()
+                mdl_discretizer = EntropyMDL(force=True)
                 cut_points = mdl_discretizer(col_vals, y)
                 cp, distributions = get_interval_distributions(col_vals, y, cut_points)
                 X_mini, y_mini, weights = build_compact_dataset(cp, distributions, strategy="cut_point")
@@ -243,11 +243,10 @@ class RandomRuleStumpForest:
                 # print(X_mini)
                 # print(weights)
                 # print("==============")
-                input()
 
                 feat_elapsed = time.time() - feat_start
-                if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
-                    print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals, {len(cut_points)} cuts, took {feat_elapsed:.3f}s")
+                # if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
+                    # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals, {len(cut_points)} cuts, took {feat_elapsed:.3f}s")
 
                 # Store dei dati
                 compressed_column_data.append({
@@ -257,8 +256,10 @@ class RandomRuleStumpForest:
                     'weights': weights,
                     # 'cut_points': cut_points
                 })
+                print(compressed_column_data)
+                input()
             total_discr = time.time() - start_time_discr
-            print(f">>> [DEBUG] Discretization DONE: {len(compressed_column_data)} features kept in {total_discr:.2f}s")
+            # print(f">>> [DEBUG] Discretization DONE: {len(compressed_column_data)} features kept in {total_discr:.2f}s")
 
         for _ in range(self.n_estimators):
 
@@ -494,12 +495,13 @@ class PivotTree:
 
 
     def _make_leaf(self, node: PivotTreeNode):
-          nbr_samples = len(node.idx)
-          leaf_labels = np.array([node.label] * nbr_samples).astype(int)
-          node.samples = nbr_samples
-          node.support = nbr_samples / len(self.__X)
-          node.is_leaf = True
-          self.labels_[node.idx] = leaf_labels
+        print("FOGLIA QUI")
+        nbr_samples = len(node.idx)
+        leaf_labels = np.array([node.label] * nbr_samples).astype(int)
+        node.samples = nbr_samples
+        node.support = nbr_samples / len(self.__X)
+        node.is_leaf = True
+        self.labels_[node.idx] = leaf_labels
 
     def find_medoids(self, idxs_iter):
         """
@@ -924,7 +926,7 @@ class PivotTree:
                 # OPZIONE A: TENTATIVO DI TAGLIO OBLIQUO
                 # =====================================================================
                 if self.approximation and (len(idx_iter) > self.max_samples_approximation):
-                    print(f"    [DEBUG] Oblique forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
+                    # print(f"    [DEBUG] Oblique forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
                     _t0 = time.time()
 
                     forest_obl = RandomRuleStumpForest(
@@ -940,7 +942,7 @@ class PivotTree:
                         discretize=self.discretize
                     )
                     forest_obl.fit(sub_matrix_class, y_curr)
-                    print(f"    [DEBUG] Oblique forest for class={class_label} took {time.time()-_t0:.2f}s")
+                    # print(f"    [DEBUG] Oblique forest for class={class_label} took {time.time()-_t0:.2f}s")
 
                     model_obl = forest_obl.best_estimator_
                     best_random_columns_selected = forest_obl.best_random_columns_
@@ -950,7 +952,7 @@ class PivotTree:
                     sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
                 
                 else:
-                    print("    [DEBUG] Standard Oblique Tree")
+                    # print("    [DEBUG] Standard Oblique Tree")
                     model_obl = RuleTree(
                         max_depth=1, 
                         max_oblique_features=self.pivot_oblique_choice_features, 
@@ -973,10 +975,10 @@ class PivotTree:
                 # =====================================================================
                 # OPZIONE B: TAGLIO AD ASSE PARALLELO (Standard o di Fallback)
                 # =====================================================================
-                print("    [DEBUG] Tagli NON Obliqui (Asse Parallelo)")
+                # print("    [DEBUG] Tagli NON Obliqui (Asse Parallelo)")
 
                 if self.approximation and (len(idx_iter) > self.max_samples_approximation):
-                    print(f"    [DEBUG] Axis forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
+                    # print(f"    [DEBUG] Axis forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
                     _t0 = time.time()
             
                     forest_axis = RandomRuleStumpForest(
@@ -992,7 +994,7 @@ class PivotTree:
                         discretize=self.discretize
                     )
                     forest_axis.fit(sub_matrix_class, y_curr)
-                    print(f"    [DEBUG] Axis forest for class={class_label} took {time.time()-_t0:.2f}s")
+                    # print(f"    [DEBUG] Axis forest for class={class_label} took {time.time()-_t0:.2f}s")
                     
                     model = forest_axis.best_estimator_
                     best_random_columns_selected = forest_axis.best_random_columns_

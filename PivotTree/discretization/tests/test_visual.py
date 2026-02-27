@@ -23,7 +23,7 @@ from sklearn.linear_model import LogisticRegression
 import sys as _sys
 _sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from discretization import EntropyMDL
+from discretization import EntropyMDLNumba as EntropyMDL
 from discretization import get_interval_distributions, build_compact_dataset
 
 _HERE = os.path.dirname(os.path.abspath(__file__))

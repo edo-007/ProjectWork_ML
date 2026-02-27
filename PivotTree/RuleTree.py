@@ -270,8 +270,6 @@ class RuleTree:
 
         nbr_curr_nodes = 0
 
-        print(X)
-        input()
         # res = prepare_data(X, self.max_nbr_values, self.max_nbr_values_cat)
         # self.is_categorical_feature, X = res
 
