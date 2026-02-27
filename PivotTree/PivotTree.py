@@ -237,7 +237,13 @@ class RandomRuleStumpForest:
                 mdl_discretizer = EntropyMDL()
                 cut_points = mdl_discretizer(col_vals, y)
                 cp, distributions = get_interval_distributions(col_vals, y, cut_points)
-                X_mini, y_mini, weights = build_compact_dataset(cp, distributions, strategy="midpoint")
+                X_mini, y_mini, weights = build_compact_dataset(cp, distributions, strategy="cut_point")
+
+                # print("==X-mini=======")
+                # print(X_mini)
+                # print(weights)
+                # print("==============")
+                input()
 
                 feat_elapsed = time.time() - feat_start
                 if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
@@ -717,7 +723,7 @@ class PivotTree:
             self.rules_s_ = self._rules2str()
 
 
-    def choose_pivot_fast(self, idx_iter, random_state):
+    def choose_pivot_fast_obsoleta(self, idx_iter, random_state):
         """
         Identifies the descriptive (pivots) for each class 
         within a specific data subset.
@@ -733,149 +739,323 @@ class PivotTree:
         discriminative pivot is an instance such that it maximizes the impurity gain 
         when partitioning w.r.t. the similarity with p−.
         """
+        pass
+
+        # X_pivots, y_pivots, idxs_pivots = [], [], []
+        #
+        # y_curr = self.__y[idx_iter] # current node samples
+        #
+        # for class_label in set(y_curr):
+        #     mask = (y_curr == class_label)
+        #
+        #     idxs_candidate_pivots = np.array(idx_iter)[mask]  # get indexs of same class elements considering `idx_iter`
+        #
+        #     # @matrix_explanation (choose_pivot_fast)
+        #     # Forma: (num_campioni_nodo, num_campioni_classe_corrente) — matrice RETTANGOLARE.
+        #     # Righe: tutti i campioni nel nodo corrente (idx_iter, tutte le classi).
+        #     # Colonne: solo i campioni della classe 'class_label' (idxs_candidate_pivots, i candidati pivot).
+        #     # Cella [i,j]: distanza tra il campione i (qualsiasi classe) e il candidato pivot j (classe corrente).
+        #     # Scopo: viene passata a un decision stump che sceglie la COLONNA (= candidato pivot)
+        #     sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
+        #
+        #     print(f"  [choose_pivot_fast] class={class_label}, sub_matrix_class shape={sub_matrix_class.shape}")
+        #
+        #     force_axis = False
+        #     self.pivot_oblique_choice_features = False
+        #     if self.pivot_oblique_choice_features:
+        #         # --------- Decido di effettuare tagli (potenzialmente) Obliqui ------------------------
+        #
+        #         if self.approximation and (len(idx_iter) > self.max_samples_approximation):
+        #             print(f"    [DEBUG] Oblique forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
+        #             _t0 = time.time()
+        #
+        #             forest_obl = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
+        #                                 max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), 
+        #                                 bootstrap = self.bootstrap,
+        #                                 max_oblique_features = self.pivot_oblique_choice_features,
+        #                                 allow_oblique_splits = True, 
+        #                                 force_oblique_splits = True, 
+        #                                 prune_tree = False,
+        #                                 discretize=self.discretize
+        #                         )
+        #             forest_obl.fit(sub_matrix_class, y_curr)
+        #             print(f"    [DEBUG] Oblique forest for class={class_label} took {time.time()-_t0:.2f}s")
+        #
+        #             model_obl, best_random_columns_selected = forest_obl.best_estimator_, forest_obl.best_random_columns_
+        #             olq_root_node = model_obl._node_dict[0]
+        #
+        #             idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
+        #             # @matrix_explanation (ricalcolo post-approssimazione obliqua)
+        #             # Stessa struttura della sub_matrix_class originale, ma con idxs_candidate_pivots
+        #             # ristretto al sottoinsieme di colonne selezionato dalla RandomRuleStumpForest.
+        #             # Forma: (num_campioni_nodo, num_colonne_selezionate) — matrice RETTANGOLARE ridotta.
+        #             sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
+        #
+        #         else:
+        #             print("SHYSG")
+        #             model_obl = RuleTree(max_depth=1, 
+        #                                 max_oblique_features = self.pivot_oblique_choice_features, 
+        #                                 random_state = random_state,
+        #                                 allow_oblique_splits = True, 
+        #                                 force_oblique_splits = True,
+        #                                 prune_tree = True,
+        #                         )
+        #             model_obl.fit(sub_matrix_class, y_curr) #if no variance, this will be a decision tree split
+        #
+        #             olq_root_node = model_obl._node_dict[0]
+        #
+        #         if olq_root_node.is_oblique == True:
+        #             model = model_obl
+        #         else: force_axis = True
+        #
+        #
+        #     if (self.pivot_oblique_choice_features is None) or (force_axis == True):
+        #         # --------- Decido di effettuare tagli NON Obliqui ------------------------
+        #         print("Tagli NON Obliqui")
+        #
+        #
+        #         if self.approximation and (len(idx_iter) > self.max_samples_approximation):
+        #             print(f"    [DEBUG] Axis forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
+        #             _t0 = time.time()
+        #
+        #             forest_axis = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
+        #                                 max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), bootstrap = self.bootstrap,
+        #                                 max_oblique_features = self.pivot_oblique_choice_features,
+        #                                 allow_oblique_splits = False, force_oblique_splits = False, prune_tree = False,
+        #                                 discretize = self.discretize)
+        #
+        #             forest_axis.fit(sub_matrix_class, y_curr)
+        #             print(f"    [DEBUG] Axis forest for class={class_label} took {time.time()-_t0:.2f}s")
+        #             model_axis, best_random_columns_selected = forest_axis.best_estimator_, forest_axis.best_random_columns_
+        #             model = model_axis
+        #
+        #             idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
+        #             # @matrix_explanation (ricalcolo post-approssimazione assi paralleli)
+        #             # Stessa struttura della sub_matrix_class originale, ma con idxs_candidate_pivots
+        #             # ristretto al sottoinsieme di colonne selezionato dalla RandomRuleStumpForest.
+        #             # Forma: (num_campioni_nodo, num_colonne_selezionate) — matrice RETTANGOLARE ridotta.
+        #             sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
+        #
+        #         else:
+        #
+        #             model_axis = RuleTree(max_depth=1, random_state = random_state,
+        #                         allow_oblique_splits = False, force_oblique_splits = False,
+        #                         max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True,
+        #                         # discretize = self.discretize
+        #                 )
+        #
+        #             model = model_axis
+        #
+        #     # if model == None:
+        #         # print('No classifier defined for class from approximation process', class_label)
+        #         # continue
+        #
+        #     # model.fit(sub_matrix_class, y_curr)
+        #
+        #     root_node = model._node_dict[0] # get root node of the decision stump
+        #     clf = root_node.clf #get classifier stump associated to root node
+        #
+        #     if clf == None:
+        #         print('No classifier defined for class', class_label)
+        #         continue
+        #
+        #     if not root_node.is_oblique:
+        #         feat = clf.tree_.feature[0]
+        #         X_prot, y_prot = self.__X[idxs_candidate_pivots[feat]], self.__y[idxs_candidate_pivots[feat]]
+        #
+        #         X_pivots.append(np.array([X_prot]))
+        #         y_pivots.append(np.array([y_prot]))
+        #         idxs_pivots.append(np.array([idxs_candidate_pivots[feat]]))
+        #
+        #     else:
+        #         # pca_feat = clf.oblq_clf.tree_.feature[0]
+        #         feat_list = np.where(clf.u_weights != 0)[0].tolist()
+        #
+        #         # coef = clf.householder_matrix[:, pca_feat][feat_list].tolist()
+        #
+        #         X_prot, y_prot = self.__X[idxs_candidate_pivots[feat_list]], self.__y[idxs_candidate_pivots[feat_list]]
+        #
+        #         X_pivots.append(X_prot)
+        #         y_pivots.append(y_prot)
+        #         idxs_pivots.append(idxs_candidate_pivots[feat_list])
+        #
+        # if len(X_pivots) == 0: # if no pivots extracted
+        #     return X_pivots, y_pivots, idxs_pivots
+        #
+        # return np.concatenate(X_pivots), np.concatenate(y_pivots), np.concatenate(idxs_pivots)
+
+    def choose_pivot_fast(self, idx_iter, random_state):
+        """
+        Identifies the descriptive (pivots) for each class 
+        within a specific data subset.
+
+        Parameters
+        ----------
+        idx_iter : array_like of int
+            A list or array of integers representing the global indices of the 
+            data points to be considered in this iteration (the current subset).
+
+        Paper
+        -----
+        discriminative pivot is an instance such that it maximizes the impurity gain 
+        when partitioning w.r.t. the similarity with p−.
+        """
 
         X_pivots, y_pivots, idxs_pivots = [], [], []
-
-        y_curr = self.__y[idx_iter] # current node samples
+        y_curr = self.__y[idx_iter] # campioni del nodo corrente
 
         for class_label in set(y_curr):
             mask = (y_curr == class_label)
+            idxs_candidate_pivots = np.array(idx_iter)[mask] 
 
-            idxs_candidate_pivots = np.array(idx_iter)[mask]  # get indexs of same class elements considering `idx_iter`
-
-            # @matrix_explanation (choose_pivot_fast)
-            # Forma: (num_campioni_nodo, num_campioni_classe_corrente) — matrice RETTANGOLARE.
-            # Righe: tutti i campioni nel nodo corrente (idx_iter, tutte le classi).
-            # Colonne: solo i campioni della classe 'class_label' (idxs_candidate_pivots, i candidati pivot).
-            # Cella [i,j]: distanza tra il campione i (qualsiasi classe) e il candidato pivot j (classe corrente).
-            # Scopo: viene passata a un decision stump che sceglie la COLONNA (= candidato pivot)
-            sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
+            # Creazione della sottomatrice distanze
+            sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
 
             print(f"  [choose_pivot_fast] class={class_label}, sub_matrix_class shape={sub_matrix_class.shape}")
 
+            model = None
             force_axis = False
+            
+            # --- FIX: Valutazione sicura della variabile
+            use_oblique = bool(self.pivot_oblique_choice_features)
 
-            if self.pivot_oblique_choice_features is not None:
-                # --------- Decido di effettuare tagli (potenzialmente) Obliqui ------------------------
-
+            if use_oblique:
+                # =====================================================================
+                # OPZIONE A: TENTATIVO DI TAGLIO OBLIQUO
+                # =====================================================================
                 if self.approximation and (len(idx_iter) > self.max_samples_approximation):
                     print(f"    [DEBUG] Oblique forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
                     _t0 = time.time()
 
-                    forest_obl = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
-                                        max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), 
-                                        bootstrap = self.bootstrap,
-                                        max_oblique_features = self.pivot_oblique_choice_features,
-                                        allow_oblique_splits = True, 
-                                        force_oblique_splits = True, 
-                                        prune_tree = False,
-                                        discretize=self.discretize
-                                )
+                    forest_obl = RandomRuleStumpForest(
+                        max_depth=1, 
+                        n_estimators=self.n_estimators, 
+                        random_state=random_state,
+                        max_features=math.ceil(math.sqrt(sub_matrix_class.shape[1])), 
+                        bootstrap=self.bootstrap,
+                        max_oblique_features=self.pivot_oblique_choice_features,
+                        allow_oblique_splits=True, 
+                        force_oblique_splits=True, 
+                        prune_tree=False,
+                        discretize=self.discretize
+                    )
                     forest_obl.fit(sub_matrix_class, y_curr)
                     print(f"    [DEBUG] Oblique forest for class={class_label} took {time.time()-_t0:.2f}s")
 
-                    model_obl, best_random_columns_selected = forest_obl.best_estimator_, forest_obl.best_random_columns_
-                    olq_root_node = model_obl._node_dict[0]
-
+                    model_obl = forest_obl.best_estimator_
+                    best_random_columns_selected = forest_obl.best_random_columns_
+                    
+                    # Ricalcolo indici e matrice ridotta in base alle feature selezionate dal forest
                     idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
-                    # @matrix_explanation (ricalcolo post-approssimazione obliqua)
-                    # Stessa struttura della sub_matrix_class originale, ma con idxs_candidate_pivots
-                    # ristretto al sottoinsieme di colonne selezionato dalla RandomRuleStumpForest.
-                    # Forma: (num_campioni_nodo, num_colonne_selezionate) — matrice RETTANGOLARE ridotta.
-                    sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
+                    sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
                 
                 else:
-                    print("SHYSG")
-                    model_obl = RuleTree(max_depth=1, 
-                                        max_oblique_features = self.pivot_oblique_choice_features, 
-                                        random_state = random_state,
-                                        allow_oblique_splits = True, 
-                                        force_oblique_splits = True,
-                                        prune_tree = True,
-                                )
-                    model_obl.fit(sub_matrix_class, y_curr) #if no variance, this will be a decision tree split
+                    print("    [DEBUG] Standard Oblique Tree")
+                    model_obl = RuleTree(
+                        max_depth=1, 
+                        max_oblique_features=self.pivot_oblique_choice_features, 
+                        random_state=random_state,
+                        allow_oblique_splits=True, 
+                        force_oblique_splits=True,
+                        prune_tree=True,
+                    )
+                    model_obl.fit(sub_matrix_class, y_curr) 
 
-                    olq_root_node = model_obl._node_dict[0]
-
-                if olq_root_node.is_oblique == True:
+                # Controllo se l'albero è riuscito effettivamente a fare uno split obliquo
+                olq_root_node = model_obl._node_dict[0]
+                if olq_root_node.is_oblique:
                     model = model_obl
-                else: force_axis = True
+                else: 
+                    force_axis = True # Fallback: volevamo obliquo, ma usiamo l'asse parallelo
 
 
-            if (self.pivot_oblique_choice_features is None) or (force_axis == True):
-                # --------- Decido di effettuare tagli NON Obliqui ------------------------
-                print("Tagli NON Obliqui")
-
+            if not use_oblique or force_axis:
+                # =====================================================================
+                # OPZIONE B: TAGLIO AD ASSE PARALLELO (Standard o di Fallback)
+                # =====================================================================
+                print("    [DEBUG] Tagli NON Obliqui (Asse Parallelo)")
 
                 if self.approximation and (len(idx_iter) > self.max_samples_approximation):
                     print(f"    [DEBUG] Axis forest for class={class_label}: matrix {sub_matrix_class.shape}, discretize={self.discretize}")
                     _t0 = time.time()
             
-                    forest_axis = RandomRuleStumpForest(max_depth = 1, n_estimators = self.n_estimators, random_state = random_state,
-                                        max_features = math.ceil(math.sqrt(sub_matrix_class.shape[1])), bootstrap = self.bootstrap,
-                                        max_oblique_features = self.pivot_oblique_choice_features,
-                                        allow_oblique_splits = False, force_oblique_splits = False, prune_tree = False,
-                                        discretize = self.discretize)
-
+                    forest_axis = RandomRuleStumpForest(
+                        max_depth=1, 
+                        n_estimators=self.n_estimators, 
+                        random_state=random_state,
+                        max_features=math.ceil(math.sqrt(sub_matrix_class.shape[1])), 
+                        bootstrap=self.bootstrap,
+                        max_oblique_features=self.pivot_oblique_choice_features,
+                        allow_oblique_splits=False, 
+                        force_oblique_splits=False, 
+                        prune_tree=False,
+                        discretize=self.discretize
+                    )
                     forest_axis.fit(sub_matrix_class, y_curr)
                     print(f"    [DEBUG] Axis forest for class={class_label} took {time.time()-_t0:.2f}s")
-                    model_axis, best_random_columns_selected = forest_axis.best_estimator_, forest_axis.best_random_columns_
-                    model = model_axis
-
+                    
+                    model = forest_axis.best_estimator_
+                    best_random_columns_selected = forest_axis.best_random_columns_
+                    
+                    # Ricalcolo indici e matrice ridotta
                     idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
-                    # @matrix_explanation (ricalcolo post-approssimazione assi paralleli)
-                    # Stessa struttura della sub_matrix_class originale, ma con idxs_candidate_pivots
-                    # ristretto al sottoinsieme di colonne selezionato dalla RandomRuleStumpForest.
-                    # Forma: (num_campioni_nodo, num_colonne_selezionate) — matrice RETTANGOLARE ridotta.
-                    sub_matrix_class = self.distance_matrix[idx_iter , idxs_candidate_pivots]
+                    sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
 
                 else:
-
-                    model_axis = RuleTree(max_depth=1, random_state = random_state,
-                                allow_oblique_splits = False, force_oblique_splits = False,
-                                max_oblique_features = self.pivot_oblique_choice_features, prune_tree = True,
-                                # discretize = self.discretize
-                        )
-
+                    model_axis = RuleTree(
+                        max_depth=1, 
+                        random_state=random_state,
+                        allow_oblique_splits=False, 
+                        force_oblique_splits=False,
+                        max_oblique_features=self.pivot_oblique_choice_features, 
+                        prune_tree=True,
+                    )
+                    # --- FIX: Questo fit prima era commentato in fondo e non veniva eseguito! ---
+                    model_axis.fit(sub_matrix_class, y_curr) 
                     model = model_axis
 
-            if model == None:
-                print('No classifier defined for class from approximation process', class_label)
+            # =====================================================================
+            # ESTRAZIONE DEI PIVOT
+            # =====================================================================
+            if model is None:
+                print(f'Nessun modello definito per la classe {class_label}')
                 continue
 
-            model.fit(sub_matrix_class, y_curr)
+            root_node = model._node_dict[0]
+            clf = root_node.clf 
 
-            root_node = model._node_dict[0] # get root node of the decision stump
-            clf = root_node.clf #get classifier stump associated to root node
-
-            if clf == None:
-                print('No classifier defined for class', class_label)
+            if clf is None:
+                print(f'Nessun classificatore associato al nodo radice per la classe {class_label}')
                 continue
 
             if not root_node.is_oblique:
                 feat = clf.tree_.feature[0]
-                X_prot, y_prot = self.__X[idxs_candidate_pivots[feat]], self.__y[idxs_candidate_pivots[feat]]
+                # Estraiamo il pivot usando la feature vincente
+                X_prot = self.__X[idxs_candidate_pivots[feat]]
+                y_prot = self.__y[idxs_candidate_pivots[feat]]
             
                 X_pivots.append(np.array([X_prot]))
                 y_pivots.append(np.array([y_prot]))
                 idxs_pivots.append(np.array([idxs_candidate_pivots[feat]]))
 
             else:
-                # pca_feat = clf.oblq_clf.tree_.feature[0]
+                # Per split obliqui, prendiamo tutte le feature coinvolte (pesi != 0)
                 feat_list = np.where(clf.u_weights != 0)[0].tolist()
 
-                # coef = clf.householder_matrix[:, pca_feat][feat_list].tolist()
-
-                X_prot, y_prot = self.__X[idxs_candidate_pivots[feat_list]], self.__y[idxs_candidate_pivots[feat_list]]
+                X_prot = self.__X[idxs_candidate_pivots[feat_list]]
+                y_prot = self.__y[idxs_candidate_pivots[feat_list]]
                 
                 X_pivots.append(X_prot)
                 y_pivots.append(y_prot)
                 idxs_pivots.append(idxs_candidate_pivots[feat_list])
 
-        if len(X_pivots) == 0: # if no pivots extracted
+        # Ritorno dei risultati (gestione liste vuote inclusa)
+        if len(X_pivots) == 0: 
             return X_pivots, y_pivots, idxs_pivots
 
         return np.concatenate(X_pivots), np.concatenate(y_pivots), np.concatenate(idxs_pivots)
+
+
 
 
     def _get_selected_model(self):

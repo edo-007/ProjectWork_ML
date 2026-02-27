@@ -61,64 +61,6 @@ def prepare_data(X_original, max_nbr_values, max_nbr_values_cat):
     return is_categorical_feature, X
 
 
-# def is_verified_x_r_(x, rule, count_cond=False, relative_count=False):
-#     verified = True
-#     count_verified = 0
-#     for cond in rule[:-1]:
-#         feat, symb, thr, cat, is_oblique, coef = cond
-#
-#         if not is_oblique:
-#             if cat:  # categorical
-#                 if symb == '=':
-#                     verified = verified and x[feat] == thr
-#                 else:  # symb = '!='
-#                     verified = verified and x[feat] != thr
-#
-#             else:  # continuous
-#                 if symb == '<=':
-#                     verified = verified and x[feat] <= thr
-#                 else:  # symb = '>'
-#                     verified = verified and x[feat] > thr
-#         else:  # is oblique
-#             if symb == '<=':
-#                 verified = verified and np.sum(x[feat] * coef) <= thr
-#             else:  # symb = '>'
-#                 verified = verified and np.sum(x[feat] * coef) > thr
-#
-#         if verified:
-#             count_verified += 1
-#
-#         if not verified and not count_cond:
-#             return False
-#
-#     if count_cond:
-#
-#         if relative_count:
-#             return count_verified / len(rule[:-1])
-#
-#         return count_verified
-#
-#     return verified
-
-
-# def is_verified_r_(X, rule, count_cond=False, relative_count=False):
-#     verified_list = list()
-#     for x in X:
-#         verified_list.append(is_verified_x_r_(x, rule, count_cond, relative_count))
-#
-#     verified_list = np.array(verified_list)
-#     return verified_list
-
-
-# def is_verified(X, rules, count_cond=False, relative_count=False):
-#     verified_list = list()
-#     for leaf, rule in rules.items():
-#         verified_list.append(is_verified_r_(X, rule, count_cond, relative_count))
-#
-#     verified_list = np.array(verified_list).T
-#     return verified_list
-
-
 class ObliqueHouseHolderSplit:
     def __init__(
         self,
@@ -160,7 +102,7 @@ class ObliqueHouseHolderSplit:
         diff_w_means = np.sqrt(((I - self.dominant_ev) ** 2).sum(axis=1))
 
         if (diff_w_means > self.tau).sum() == 0:
-            print("No variance to explain.")
+            # print("No variance to explain.")
             return 'no_variance'
 
         idx_max_diff = np.argmax(diff_w_means)
@@ -307,8 +249,6 @@ class RuleTree:
     def fit(self, X, y, w=None):
         # self.processPoolExecutor = ProcessPoolExecutor(self.n_jobs, initializer=init_pool, initargs=(__X,))
 
-        # print(X)
-
         if self.feature_names is None:
             self.feature_names = np.array(['feature %s' % i for i in range(X.shape[1])])
 
@@ -330,13 +270,15 @@ class RuleTree:
 
         nbr_curr_nodes = 0
 
-        res = prepare_data(X, self.max_nbr_values, self.max_nbr_values_cat)
-        self.is_categorical_feature, X = res
+        print(X)
+        input()
+        # res = prepare_data(X, self.max_nbr_values, self.max_nbr_values_cat)
+        # self.is_categorical_feature, X = res
 
         self.__X = X
 
-        self.con_indexes = np.array([i for i in range(n_features) if not self.is_categorical_feature[i]])
-        self.cat_indexes = np.array([i for i in range(n_features) if self.is_categorical_feature[i]])
+        # self.con_indexes = np.array([i for i in range(n_features) if not self.is_categorical_feature[i]])
+        # self.cat_indexes = np.array([i for i in range(n_features) if self.is_categorical_feature[i]])
 
         while len(self.__queue) > 0 and nbr_curr_nodes + len(self.__queue) <= self.max_nbr_nodes:
             (idx_iter, node_depth, node) = self.__queue.pop(0)
@@ -485,13 +427,12 @@ class RuleTree:
         if self.model_type == 'clf':       
             self.labels_ = self.label_encoder_.fit_transform(self.labels_)
         
-
-
-        if len(self._node_dict) > 1:
-          self.rules_to_tree_print_ = self._get_rules_to_print_tree()
-          self.rules_ = self._get_rules()
-          self.rules_ = self._compact_rules()
-          self.rules_s_ = self._rules2str()
+        # if len(self._node_dict) > 1:
+            # error cat_indexes
+          # self.rules_to_tree_print_ = self._get_rules_to_print_tree()
+          # self.rules_ = self._get_rules()
+          # self.rules_ = self._compact_rules()
+          # self.rules_s_ = self._rules2str()
 
 
     def get_split_impurity(self):
