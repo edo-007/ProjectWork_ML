@@ -233,18 +233,27 @@ class RandomRuleStumpForest:
 
                 # CLASSIFICAZIONE =====================
 
-                # Logica generazione
-                mdl_discretizer = EntropyMDL(force=True)
+                # Logica generazione: prima tenta MDL standard (force=False),
+                # se non trova cut points ritenta con force=True (fallback).
+                # Se anche il fallback non produce cut points utili, la feature viene scartata.
+                mdl_discretizer = EntropyMDL(force=False)
                 cut_points = mdl_discretizer(col_vals, y)
+
+                if len(cut_points) == 0:
+                    mdl_discretizer_forced = EntropyMDL(force=True)
+                    cut_points = mdl_discretizer_forced(col_vals, y)
+
+                if len(cut_points) == 0:
+                    # Nessun cut trovato nemmeno con force=True: feature non discriminativa, skip
+                    feat_elapsed = time.time() - feat_start
+                    # if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
+                        # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals, 0 cuts (anche con force), SKIP")
+                    continue
+
                 cp, distributions = get_interval_distributions(col_vals, y, cut_points)
                 X_mini, y_mini, weights = build_compact_dataset(cp, distributions, strategy="cut_point")
 
-                # print("==X-mini=======")
-                # print(X_mini)
-                # print(weights)
-                # print("==============")
-
-                feat_elapsed = time.time() - feat_start
+                # feat_elapsed = time.time() - feat_start
                 # if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
                     # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals, {len(cut_points)} cuts, took {feat_elapsed:.3f}s")
 
@@ -256,8 +265,6 @@ class RandomRuleStumpForest:
                     'weights': weights,
                     # 'cut_points': cut_points
                 })
-                print(compressed_column_data)
-                input()
             total_discr = time.time() - start_time_discr
             # print(f">>> [DEBUG] Discretization DONE: {len(compressed_column_data)} features kept in {total_discr:.2f}s")
 
@@ -495,13 +502,12 @@ class PivotTree:
 
 
     def _make_leaf(self, node: PivotTreeNode):
-        print("FOGLIA QUI")
-        nbr_samples = len(node.idx)
-        leaf_labels = np.array([node.label] * nbr_samples).astype(int)
-        node.samples = nbr_samples
-        node.support = nbr_samples / len(self.__X)
-        node.is_leaf = True
-        self.labels_[node.idx] = leaf_labels
+          nbr_samples = len(node.idx)
+          leaf_labels = np.array([node.label] * nbr_samples).astype(int)
+          node.samples = nbr_samples
+          node.support = nbr_samples / len(self.__X)
+          node.is_leaf = True
+          self.labels_[node.idx] = leaf_labels
 
     def find_medoids(self, idxs_iter):
         """
@@ -913,7 +919,7 @@ class PivotTree:
             # Creazione della sottomatrice distanze
             sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
 
-            print(f"  [choose_pivot_fast] class={class_label}, sub_matrix_class shape={sub_matrix_class.shape}")
+            # print(f"  [choose_pivot_fast] class={class_label}, sub_matrix_class shape={sub_matrix_class.shape}")
 
             model = None
             force_axis = False
@@ -945,11 +951,15 @@ class PivotTree:
                     # print(f"    [DEBUG] Oblique forest for class={class_label} took {time.time()-_t0:.2f}s")
 
                     model_obl = forest_obl.best_estimator_
-                    best_random_columns_selected = forest_obl.best_random_columns_
-                    
-                    # Ricalcolo indici e matrice ridotta in base alle feature selezionate dal forest
-                    idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
-                    sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
+
+                    # Nessun estimatore valido trovato (tutti impurity < 0): fallback ad asse parallelo
+                    if forest_obl.best_random_columns_ is None:
+                        force_axis = True
+                    else:
+                        best_random_columns_selected = np.atleast_1d(forest_obl.best_random_columns_).astype(int)
+                        # Ricalcolo indici e matrice ridotta in base alle feature selezionate dal forest
+                        idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
+                        sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
                 
                 else:
                     # print("    [DEBUG] Standard Oblique Tree")
@@ -964,11 +974,12 @@ class PivotTree:
                     model_obl.fit(sub_matrix_class, y_curr) 
 
                 # Controllo se l'albero è riuscito effettivamente a fare uno split obliquo
-                olq_root_node = model_obl._node_dict[0]
-                if olq_root_node.is_oblique:
-                    model = model_obl
-                else: 
-                    force_axis = True # Fallback: volevamo obliquo, ma usiamo l'asse parallelo
+                if model_obl is not None:
+                    olq_root_node = model_obl._node_dict[0]
+                    if olq_root_node.is_oblique:
+                        model = model_obl
+                    else:
+                        force_axis = True  # Fallback: volevamo obliquo, ma usiamo l'asse parallelo
 
 
             if not use_oblique or force_axis:
@@ -997,8 +1008,12 @@ class PivotTree:
                     # print(f"    [DEBUG] Axis forest for class={class_label} took {time.time()-_t0:.2f}s")
                     
                     model = forest_axis.best_estimator_
+
+                    # Nessun estimatore valido trovato: salta questa classe
+                    if forest_axis.best_random_columns_ is None:
+                        continue
+
                     best_random_columns_selected = forest_axis.best_random_columns_
-                    
                     # Ricalcolo indici e matrice ridotta
                     idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
                     sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
@@ -1616,9 +1631,3 @@ class PivotTree:
             rules += self.__get_rules_to_print_tree(idx_all_l, node.node_l, cur_depth + 1)
             rules += self.__get_rules_to_print_tree(idx_all_r, node.node_r, cur_depth + 1)
             return rules
-
-
-
-
-
-
