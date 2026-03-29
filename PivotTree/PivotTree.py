@@ -11,7 +11,70 @@ import numpy as np
 from colorama import Back, Style 
 from sklearn.metrics import pairwise_distances
 
-from distance_methods import NaivePairwiseDistance, LazyPairwiseDistance
+from distance_methods import NaivePairwiseDistance, LazyPairwiseDistance, AbstractPairwiseDistance
+
+class DistanceMatrixView:
+    """
+    Una vista (view) lazy su una sottomatrice delle distanze.
+    
+    Permette a RandomRuleStumpForest di eseguire sottocampionamento (slicing)
+    agendo come un array NumPy, ma delegando il calcolo effettivo delle 
+    distanze alla matrice sottostante solo quando le righe/colonne vengono
+    effettivamente indicizzate durante il bootstrap.
+    """
+    def __init__(self, distance_matrix: AbstractPairwiseDistance, row_indices: np.ndarray, col_indices: np.ndarray):
+        self.distance_matrix = distance_matrix
+        self.row_indices = np.asarray(row_indices)
+        self.col_indices = np.asarray(col_indices)
+        self.shape = (len(self.row_indices), len(self.col_indices))
+
+    def __getitem__(self, key):
+        """
+        Intercetta lo slicing (es. X[np.ix_(rows, cols)] o X[:, cols])
+        e mappa gli indici locali della vista agli indici globali interi
+        per il calcolo tramite distance_matrix.
+        """
+        if isinstance(key, tuple):
+            if len(key) == 2:
+                r_key, c_key = key
+            else:
+                raise IndexError(f"Too many indices for DistanceMatrixView: {len(key)}")
+        else:
+            r_key = key
+            c_key = slice(None)
+
+        # Mappatura indici riga
+        if isinstance(r_key, slice):
+            global_rows = self.row_indices[r_key]
+        elif isinstance(r_key, (int, np.integer)):
+            global_rows = [self.row_indices[r_key]]
+        else: # array/list di indici
+            global_rows = self.row_indices[np.asarray(r_key).ravel()]
+
+        # Mappatura indici colonna
+        if isinstance(c_key, slice):
+            global_cols = self.col_indices[c_key]
+        elif isinstance(c_key, (int, np.integer)):
+            global_cols = [self.col_indices[c_key]]
+        else: # array/list di indici
+            global_cols = self.col_indices[np.asarray(c_key).ravel()]
+
+        # Otteniamo la sottomatrice (reale calcolo)
+        res = self.distance_matrix[global_rows, global_cols]
+
+        # Squeeze intelligente per rispettare il comportamento NumPy (1D, scalari ecc.)
+        squeeze_axis = []
+        if isinstance(r_key, (int, np.integer)): squeeze_axis.append(0)
+        if isinstance(c_key, (int, np.integer)): squeeze_axis.append(1)
+        
+        if squeeze_axis:
+            res = np.squeeze(res, axis=tuple(squeeze_axis))
+            # Se squeeze produce un array scalare 0-D, ritorniamo lo scalare Python
+            if res.ndim == 0:
+                return res.item()
+
+        return res
+
 
 from discretization.discretization import EntropyMDLNumba as EntropyMDL, get_interval_distributions, build_compact_dataset
 
@@ -917,7 +980,10 @@ class PivotTree:
             idxs_candidate_pivots = np.array(idx_iter)[mask] 
 
             # Creazione della sottomatrice distanze
-            sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
+            if isinstance(self.distance_matrix, AbstractPairwiseDistance):
+                sub_matrix_class = DistanceMatrixView(self.distance_matrix, idx_iter, idxs_candidate_pivots)
+            else:
+                sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
 
             # print(f"  [choose_pivot_fast] class={class_label}, sub_matrix_class shape={sub_matrix_class.shape}")
 
@@ -959,7 +1025,10 @@ class PivotTree:
                         best_random_columns_selected = np.atleast_1d(forest_obl.best_random_columns_).astype(int)
                         # Ricalcolo indici e matrice ridotta in base alle feature selezionate dal forest
                         idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
-                        sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
+                        if isinstance(self.distance_matrix, AbstractPairwiseDistance):
+                            sub_matrix_class = DistanceMatrixView(self.distance_matrix, idx_iter, idxs_candidate_pivots)
+                        else:
+                            sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
                 
                 else:
                     # print("    [DEBUG] Standard Oblique Tree")
@@ -1016,7 +1085,10 @@ class PivotTree:
                     best_random_columns_selected = forest_axis.best_random_columns_
                     # Ricalcolo indici e matrice ridotta
                     idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
-                    sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
+                    if isinstance(self.distance_matrix, AbstractPairwiseDistance):
+                        sub_matrix_class = DistanceMatrixView(self.distance_matrix, idx_iter, idxs_candidate_pivots)
+                    else:
+                        sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
 
                 else:
                     model_axis = RuleTree(
