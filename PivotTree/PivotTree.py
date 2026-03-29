@@ -779,202 +779,113 @@ class PivotTree:
             self.rules_s_ = self._rules2str()
 
 
-
-    import numpy as np
-
-    def _filter_candidates_by_margin(self, idx_iter, idxs_candidate_pivots, y_curr,
-                                      class_label, unique_classes, idxs_medoids, y_medoids,
-                                      max_candidates=20, keep_ratio=0.20):
+    def _filter_candidates_by_margin(self, 
+            idx_iter, 
+            idxs_candidate_pivots, 
+            y_curr,
+            class_label, 
+            unique_classes, 
+            idxs_medoids, 
+            y_medoids,
+            max_candidates=20, 
+            keep_ratio=0.60,
+            use_relative_distance=False, 
+            max_evaluations=100
+    ):
         """
-        Filtra i candidati pivot sui confini decisionali usando la distanza
-        NORMALIZZATA per la densità dei cluster (distanza relativa).
+        Filtra i candidati pivot mantenendo quelli sui confini decisionali.
         """
         n_candidates = len(idxs_candidate_pivots)
 
         if len(unique_classes) <= 1 or n_candidates <= max_candidates:
             return idxs_candidate_pivots
 
-        epsilon = 1e-6  # Previene la divisione per zero se il cluster è perfettamente sovrapposto
-
-        # =====================================================================
-        # FUNZIONE HELPER: Calcola la "dispersione" (spread) di una classe
-        # =====================================================================
-        def get_cluster_spread(target_class, medoid_idxs):
-            # Troviamo tutti i campioni del nodo che appartengono a questa classe
-            class_points_mask = (y_curr == target_class)
-            class_points_idxs = np.array(idx_iter)[class_points_mask]
-            
-            if len(class_points_idxs) == 0 or len(medoid_idxs) == 0:
-                return 1.0 # Nessuna dispersione calcolabile, fallback a 1.0 (non normalizza)
-            
-            # Distanza media di TUTTI i punti della classe dai propri medoidi
-            spread_matrix = self.distance_matrix[np.ix_(medoid_idxs, class_points_idxs)]
-            spread = np.mean(spread_matrix)
-            
-            return spread if spread > epsilon else epsilon
-
-        # =====================================================================
-        # FASE 1: Calcolo D_in Normalizzata
-        # =====================================================================
-        target_medoid_idxs = idxs_medoids[(y_medoids == class_label)]
-        if len(target_medoid_idxs) == 0:
-            return idxs_candidate_pivots
-
-        # Calcoliamo quanto è disperso il nostro cluster
-        R_in = get_cluster_spread(class_label, target_medoid_idxs)
-
-        # Distanza assoluta
-        D_in_raw = np.mean(
-            self.distance_matrix[np.ix_(target_medoid_idxs, idxs_candidate_pivots)],
-            axis=0
-        )
-        
-        # Distanza relativa (quanti "raggi medi" dista il candidato dal centro?)
-        D_in_norm = D_in_raw / R_in
-
-        # =====================================================================
-        # FASE 2: Calcolo D_out Normalizzata
-        # =====================================================================
-        D_out_norm = np.full(n_candidates, np.inf)
-
-        for adv_class in unique_classes:
-            if adv_class == class_label:
-                continue
-            
-            adv_medoid_idxs = idxs_medoids[(y_medoids == adv_class)]
-            if len(adv_medoid_idxs) == 0:
-                continue
-
-            # Calcoliamo quanto è disperso il cluster avversario
-            R_adv = get_cluster_spread(adv_class, adv_medoid_idxs)
-
-            # Distanza assoluta dal cluster avversario
-            d_adv_raw = np.mean(
-                self.distance_matrix[np.ix_(adv_medoid_idxs, idxs_candidate_pivots)],
-                axis=0
+        # Eventuale SUBSAMPLING
+        print(f"n: {n_candidates}, max: {max_evaluations}")
+        if max_evaluations is not None and n_candidates > max_evaluations:
+            n_candidates = max_evaluations
+            idxs_candidate_pivots = np.random.choice(
+                idxs_candidate_pivots, 
+                max_evaluations, 
+                replace=False
             )
-            
-            # Distanza relativa dal cluster avversario
-            d_adv_norm = d_adv_raw / R_adv
-            
-            D_out_norm = np.minimum(D_out_norm, d_adv_norm)
 
-        # =====================================================================
-        # FASE 3: Boundary score Normalizzato e Pruning
-        # =====================================================================
-        # Ora stiamo confrontando grandezze relative. Un punto a score vicino a 0
-        # si trova percentualmente a metà strada tra i due cluster, compensando la densità.
-        boundary_score = np.abs(D_in_norm - D_out_norm)
-        
-        sorted_indices = np.argsort(boundary_score)
-        n_keep = max(int(n_candidates * keep_ratio), min(n_candidates, max_candidates))
-        
-        return idxs_candidate_pivots[sorted_indices[:n_keep]]
-
-
-    def _filter_candidates_by_margin(self, idx_iter, idxs_candidate_pivots, y_curr,
-                                      class_label, unique_classes, idxs_medoids, y_medoids,
-                                      max_candidates=20, keep_ratio=0.20):
-        """
-        Filtra i candidati pivot mantenendo solo quelli vicini al confine
-        decisionale. Lo fa confrontando quanto un candidato è lontano dal nucleo
-        della propria classe rispetto a quanto è vicino alla classe avversaria.
-
-        Parameters
-        ----------
-        idx_iter : array di int
-            Indici globali del nodo corrente.
-        idxs_candidate_pivots : array di int
-            Indici globali dei candidati pivot (p-). Appartengono tutti a 'class_label'.
-        y_curr : array
-            Etichette del nodo corrente.
-        class_label : int
-            Classe target dei candidati che stiamo analizzando in questo ciclo.
-        unique_classes : array-like
-            Classi uniche attualmente presenti nel nodo.
-        idxs_medoids : array di int
-            Indici globali dei medoidi (p+), ovvero i centri delle classi.
-        y_medoids : array
-            Etichette associate ai medoidi.
-        max_candidates : int
-            Soglia di bypass: sotto questo numero di candidati, il filtro viene
-            saltato. Agisce anche come numero minimo di candidati garantiti nel taglio finale.
-        keep_ratio : float
-            Frazione dei migliori candidati da mantenere (es. 0.20 = mantieni il 20%).
-
-        Returns
-        -------
-        ndarray
-            Sottoinsieme filtrato di idxs_candidate_pivots (solo i punti di confine).
-        """
-        n_candidates = len(idxs_candidate_pivots)
-
-        # ── CONTROLLO PRELIMINARE ──
-        # Se il nodo è puro (una sola classe) non ci sono confini da cercare.
-        if len(unique_classes) <= 1 or n_candidates <= max_candidates:
-            return idxs_candidate_pivots
-
-        # ── FASE 1: Calcolo D_in (Distanza Interna) ──
-        # Misuriamo la distanza media dei candidati p- dai medoidi (p+) della PROPRIA classe. 
-        # Risponde alla domanda: "Quanto sono distante dal centro della mia fazione?"
+        # CALCOLO D_in ── Distanza dalla propria classe
         target_medoid_idxs = idxs_medoids[(y_medoids == class_label)]
-        
-        # Fallback in caso la classe non abbia medoidi disponibili
         if len(target_medoid_idxs) == 0:
             return idxs_candidate_pivots
 
-        # shape: (n_target_medoids, n_candidates) 
-        # -> media sull'asse 0 restituisce un array di len n_candidates
-        D_in = np.mean(
-            self.distance_matrix[target_medoid_idxs, idxs_candidate_pivots],
-            axis=0
-        )
+        # Se usiamo la distanza relativa, calcolo spread, altrimenti passiamo None
+        spread_in = self._get_cluster_spread(class_label, 
+                        target_medoid_idxs, 
+                        idx_iter, y_curr
+        ) if use_relative_distance else None
+        D_in = self._compute_directed_distances(target_medoid_idxs, idxs_candidate_pivots, spread_in)
 
-        # ── FASE 2: Calcolo D_out (Distanza Avversaria) ──
-        # Vogliamo trovare la classe nemica PIÙ VICINA per ogni candidato.
-        # Partiamo da infinito e abbassiamo il valore trovando avversari più prossimi.
+        # CALCOLO D_out ── Distanza minima dalle classi avversarie
         D_out = np.full(n_candidates, np.inf)
-
         for adv_class in unique_classes:
-            # Ignoriamo la nostra stessa classe per la distanza avversaria
-            if adv_class == class_label:
-                continue
+            if adv_class == class_label: continue
             
-            adv_medoid_mask = (y_medoids == adv_class)
-            adv_medoid_idxs = idxs_medoids[adv_medoid_mask]
-            
-            # Se la classe avversaria non ha medoidi, passiamo alla successiva
+            # Prelevo i medoidi della classe avversaria
+            adv_medoid_idxs = idxs_medoids[(y_medoids == adv_class)] 
             if len(adv_medoid_idxs) == 0:
                 continue
 
-            # shape: (n_adv_medoids, n_candidates)
-            # Calcoliamo la distanza media verso i medoidi di QUESTA classe avversaria
-            d_adv = np.mean(
-                self.distance_matrix[adv_medoid_idxs, idxs_candidate_pivots],
-                axis=0
-            )
+            spread_adv = self._get_cluster_spread(adv_class, 
+                                adv_medoid_idxs, 
+                                idx_iter, 
+                                y_curr
+            ) if use_relative_distance else None
+            d_adv = self._compute_directed_distances(adv_medoid_idxs, idxs_candidate_pivots, spread_adv)
             
-            # np.minimum aggiorna D_out solo se questa classe nemica è più vicina delle precedenti
             D_out = np.minimum(D_out, d_adv)
 
-        # ── FASE 3: Boundary score e Pruning ──
-        # Punti sul confine decisionale sono equidistanti dalla propria classe e da 
-        # quella avversaria. Quindi, più la differenza tra D_in e D_out è vicina a zero,
-        # più il candidato si trova sulla "linea di trincea".
+        # BOUNDARY SCORE E TAGLIO 
         boundary_score = np.abs(D_in - D_out)
-        
-        # Ordiniamo per score: i primi elementi (i più bassi) sono i migliori candidati pivot
         sorted_indices = np.argsort(boundary_score)
 
-        # Calcoliamo il numero di candidati da preservare. Applichiamo la frazione keep_ratio, 
-        # ma ci assicuriamo di non scendere mai sotto la soglia di sicurezza max_candidates
-        # e di non sforare il numero totale di candidati disponibili.
-        n_keep = max(
-            int(n_candidates * keep_ratio), 
-            min(n_candidates, max_candidates)
+        n_keep = max(int(n_candidates * keep_ratio), min(n_candidates, max_candidates))
+        return idxs_candidate_pivots[sorted_indices[:n_keep]]
+
+
+    def _get_cluster_spread(self, 
+            target_class, 
+            medoid_idxs, 
+            idx_iter, 
+            y_curr, 
+            epsilon=1e-6
+        ):
+        """
+        Calcola la dispersione media (spread) di un cluster misurando 
+        la distanza media dei suoi punti dai propri medoidi.
+        """
+        class_points_mask = (y_curr == target_class)
+        class_points_idxs = np.array(idx_iter)[class_points_mask]
+        
+        # Fallback se non ci sono punti o medoidi sufficienti
+        if len(class_points_idxs) == 0 or len(medoid_idxs) == 0:
+            return 1.0 
+            
+        # spread = np.mean(self.distance_matrix[np.ix_(medoid_idxs, class_points_idxs)])
+        spread = np.mean(self.distance_matrix[medoid_idxs, class_points_idxs])
+
+        return spread if spread > epsilon else epsilon
+
+    def _compute_directed_distances(self, medoid_idxs, candidate_idxs, spread=None):
+        """
+        Calcola la distanza media di un set di candidati da un set di medoidi.
+        Se viene fornito uno 'spread', normalizza la distanza (distanza relativa).
+        """
+        raw_distances = np.mean(
+            # self.distance_matrix[np.ix_(medoid_idxs, candidate_idxs)], 
+            self.distance_matrix[medoid_idxs, candidate_idxs], 
+            axis=0
         )
         
-        return idxs_candidate_pivots[sorted_indices[:n_keep]]
+        if spread is not None:
+            return raw_distances / spread
+        return raw_distances
 
 
     def choose_pivot_fast(self, idx_iter, random_state, idxs_medoids=None, y_medoids=None):
@@ -1009,7 +920,9 @@ class PivotTree:
             # ── Filtro topologico sui margini ──
             if self.use_margin_filter and idxs_medoids is not None and y_medoids is not None:
 
-                idxs_candidate_pivots = self._filter_candidates_by_margin(idx_iter, 
+                # print("sxnu")
+                idxs_candidate_pivots = self._filter_candidates_by_margin(
+                    idx_iter, 
                     idxs_candidate_pivots, 
                     y_curr,
                     class_label, 
@@ -1017,10 +930,6 @@ class PivotTree:
                     idxs_medoids, 
                     y_medoids
                 )
-
-                # print(len(idxs_candidate_pivots))
-                # input()
-
 
             # Creazione della sottomatrice distanze
             if isinstance(self.distance_matrix, AbstractPairwiseDistance):
