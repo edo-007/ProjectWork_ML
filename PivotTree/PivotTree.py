@@ -504,7 +504,11 @@ class PivotTree:
             split_subsample_ratio: float = None,   # None = disattivato, es. 0.3 = 30%
             split_subsample_min: int = 100,         # sotto questa soglia, usa tutti
             discretize: bool = False,
-            use_margin_filter: bool = True          # attiva/disattiva filtro topologico sui margini
+
+            # Filtro topologico sui margini:
+            # None = disattivato, {} = attivo con default,
+            # dict con chiavi: max_candidates, keep_ratio, use_relative_distance, max_evaluations
+            margin_filter_params: dict = None
 
     ):
 
@@ -539,7 +543,18 @@ class PivotTree:
 
         self.split_subsample_ratio = split_subsample_ratio
         self.split_subsample_min = split_subsample_min
-        self.use_margin_filter = use_margin_filter
+
+        # Parametri filtro margini: None = disattivato, dict = attivo
+        _mf_defaults = {
+            'max_candidates': 20,
+            'keep_ratio': 0.60,
+            'use_relative_distance': False,
+            'max_evaluations': 100,
+        }
+        if margin_filter_params is None:
+            self.margin_filter_params = None        # disattivato
+        else:
+            self.margin_filter_params = {**_mf_defaults, **margin_filter_params}
 
         random.seed(self.random_state)
 
@@ -787,21 +802,23 @@ class PivotTree:
             unique_classes, 
             idxs_medoids, 
             y_medoids,
-            max_candidates=20, 
-            keep_ratio=0.60,
-            use_relative_distance=False, 
-            max_evaluations=100
     ):
         """
         Filtra i candidati pivot mantenendo quelli sui confini decisionali.
+        I parametri di configurazione vengono letti da self.margin_filter_params.
         """
+        p = self.margin_filter_params
+        max_candidates = p['max_candidates']
+        keep_ratio = p['keep_ratio']
+        use_relative_distance = p['use_relative_distance']
+        max_evaluations = p['max_evaluations']
         n_candidates = len(idxs_candidate_pivots)
 
         if len(unique_classes) <= 1 or n_candidates <= max_candidates:
             return idxs_candidate_pivots
 
         # Eventuale SUBSAMPLING
-        print(f"n: {n_candidates}, max: {max_evaluations}")
+        # print(f"n: {n_candidates}, max: {max_evaluations}")
         if max_evaluations is not None and n_candidates > max_evaluations:
             n_candidates = max_evaluations
             idxs_candidate_pivots = np.random.choice(
@@ -918,9 +935,8 @@ class PivotTree:
             idxs_candidate_pivots = np.array(idx_iter)[mask] 
 
             # ── Filtro topologico sui margini ──
-            if self.use_margin_filter and idxs_medoids is not None and y_medoids is not None:
+            if self.margin_filter_params is not None and idxs_medoids is not None and y_medoids is not None:
 
-                # print("sxnu")
                 idxs_candidate_pivots = self._filter_candidates_by_margin(
                     idx_iter, 
                     idxs_candidate_pivots, 
