@@ -114,6 +114,37 @@ CHOOSE_PIVOT_FAST(idx_iter, y, medoids, y_medoids):
     return tutti i pivot selezionati
 ```
 
+## Subsampling Globale vs Subsampling Locale
+
+Il campionamento usato qui **non** è un subsampling globale del dataset fatto prima di costruire l'albero.
+È invece un **subsampling locale**, eseguito dinamicamente **dentro il singolo nodo** e solo quando il numero di candidati è troppo grande.
+
+In pratica:
+
+- nel subsampling globale si riduce il dataset una volta per tutte, prima del training;
+- qui invece il nodo mantiene tutti i suoi campioni, e il campionamento serve solo a ridurre il numero di **candidati pivot** da valutare in quella fase.
+
+Questo significa che, se un nodo contiene `N` campioni, tutti e `N` continueranno comunque a essere usati dal taglio finale e a contribuire alla crescita dell'albero.
+Il campionamento estrae soltanto un sottoinsieme di candidati, per esempio `500`, da usare come **sonde** per la ricerca iniziale.
+
+Per questo motivo si può interpretare questo passaggio come un **subsampling informato**:
+
+- non serve a scartare dati dal modello;
+- serve a limitare il costo della ricerca preliminare;
+- lascia poi all'albero la selezione finale "di fino" sul sottoinsieme più promettente.
+
+In altre parole, il filtro non sostituisce la ricerca del pivot discriminativo, ma la rende più efficiente facendo una prima scrematura locale dei candidati meno utili.
+
+## Significato dei parametri
+
+- `max_candidates` (intero, default = `20`): definisce la soglia sotto la quale il filtro viene bypassato. Se per una classe il numero di candidati è `<= max_candidates`, l'algoritmo restituisce direttamente tutti i candidati senza calcolare `D_in` e `D_out`. Inoltre, quando il filtro è attivo, `max_candidates` funge anche da soglia minima di sopravvivenza: dopo il ranking finale, il numero di candidati tenuti è `max(int(n_candidates * keep_ratio), min(n_candidates, max_candidates))`.
+
+- `keep_ratio` (float, default = `0.60`): è la quota di candidati da mantenere dopo il ranking per `boundary_score`. I candidati vengono ordinati per `|D_in - D_out|` crescente e si conservano i primi, cioè quelli più vicini al margine. Non è quindi una soglia assoluta, ma una frazione dinamica applicata al numero di candidati effettivamente valutati in quel nodo.
+
+- `use_relative_distance` (booleano, default = `False`): se attivato, `D_in` e `D_out` non vengono confrontati in termini di distanza assoluta, ma vengono normalizzati tramite lo `spread` della rispettiva classe, calcolato come distanza media dei punti della classe dai propri medoidi. Questo rende il confronto più stabile quando classi diverse hanno dispersioni molto diverse.
+
+- `max_evaluations` (intero oppure `None`, default = `100`): è il tetto massimo al numero di candidati effettivamente valutati dal filtro in un nodo. Se il numero di candidati supera questa soglia, viene eseguito un campionamento casuale uniforme senza rimpiazzo e solo quel sottoinsieme viene usato per il calcolo di `D_in` e `D_out`. Questo non rende il costo totale `O(1)` in senso stretto, perché il costo dipende ancora dal numero di medoidi/classi e dalla successiva costruzione della `sub_matrix`; però limita il costo del filtro rispetto al numero originario di candidati.
+
 ---
 
 ## Confronto costi (esempio: BreastCancer, 2 classi, 398 punti, 270 cand.)

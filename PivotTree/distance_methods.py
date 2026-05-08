@@ -53,6 +53,40 @@ class AbstractPairwiseDistance(ABC):
         """Restituisce statistiche sull'utilizzo. Default: tracking non supportato."""
         return "Tracking non supportato per questa strategia."
 
+class PrecomputedPairwiseDistance(AbstractPairwiseDistance):
+    """Adapter per una matrice pairwise gia' materializzata in memoria."""
+
+    def __init__(self, X, distance_matrix, metric='euclidean'):
+        distance_matrix = np.asarray(distance_matrix)
+        expected_shape = (X.shape[0], X.shape[0])
+        if distance_matrix.shape != expected_shape:
+            raise ValueError(
+                f"distance_matrix shape {distance_matrix.shape} non compatibile con X {expected_shape}"
+            )
+
+        self.X = X
+        self.metric = metric
+        self.distance_matrix = distance_matrix
+        self.shape = distance_matrix.shape
+
+    def __getitem__(self, key):
+        rows, cols = key
+
+        is_r_seq = not isinstance(rows, (int, np.integer, slice))
+        is_c_seq = not isinstance(cols, (int, np.integer, slice))
+
+        if is_r_seq and is_c_seq:
+            return self.distance_matrix[np.ix_(np.asarray(rows), np.asarray(cols))]
+
+        return self.distance_matrix[rows, cols]
+
+    def pairwise_to(self, A, B):
+        return pairwise_distances(A, B, metric=self.metric)
+
+    def for_new_data(self, X_new):
+        return LazyPairwiseDistance(X_new, metric=self.metric, track_usage=False)
+
+
 class NaivePairwiseDistance(AbstractPairwiseDistance):
     """Calcola e memorizza l'intera matrice delle distanze N×N al momento della creazione.
     

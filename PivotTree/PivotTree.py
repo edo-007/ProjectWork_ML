@@ -11,7 +11,12 @@ import numpy as np
 from colorama import Back, Style 
 from sklearn.metrics import pairwise_distances
 
-from distance_methods import NaivePairwiseDistance, LazyPairwiseDistance, AbstractPairwiseDistance
+from distance_methods import (
+    NaivePairwiseDistance,
+    LazyPairwiseDistance,
+    AbstractPairwiseDistance,
+    PrecomputedPairwiseDistance,
+)
 
 class DistanceMatrixView:
     """
@@ -22,7 +27,11 @@ class DistanceMatrixView:
     distanze alla matrice sottostante solo quando le righe/colonne vengono
     effettivamente indicizzate durante il bootstrap.
     """
-    def __init__(self, distance_matrix: AbstractPairwiseDistance, row_indices: np.ndarray, col_indices: np.ndarray):
+    def __init__(self, 
+        distance_matrix: AbstractPairwiseDistance, 
+        row_indices: np.ndarray, 
+        col_indices: np.ndarray
+    ):
         self.distance_matrix = distance_matrix
         self.row_indices = np.asarray(row_indices)
         self.col_indices = np.asarray(col_indices)
@@ -79,7 +88,7 @@ class DistanceMatrixView:
         return res
 
 
-from discretization.discretization import EntropyMDLNumba as EntropyMDL, get_interval_distributions, build_compact_dataset
+# from discretization.discretization import EntropyMDLNumba as EntropyMDL, get_interval_distributions, build_compact_dataset
 
 def pcolor(obj, title="Output", color=Back.GREEN):
     """
@@ -267,7 +276,7 @@ class RandomRuleStumpForest:
         Attributi Impostati
         --------------
         best_estimator_ : RuleTree
-            Il singolo "stump" (alberello) che ha ottenuto l'impurità più bassa tra 
+            Il singolo "stump" che ha ottenuto l'impurità più bassa tra 
             tutti i tentativi effettuati.
         best_random_columns_ : ndarray di int
             Gli indici specifici delle colonne (feature) utilizzate per addestrare 
@@ -281,57 +290,56 @@ class RandomRuleStumpForest:
         best_impurity = np.inf
         best_random_columns = None
 
-
-        compressed_column_data = []
-        if self.discretize:
-            n_features = X.shape[1]
-            n_samples = X.shape[0]
-            # print(f"\n>>> [DEBUG] Discretizing {n_features} features × {n_samples} samples ...")
-            start_time_discr = time.time()
-            for feat in range(n_features):
-                feat_start = time.time()
-                col_vals = X[:, feat]
-                n_unique = len(np.unique(col_vals))
-                if n_unique < self.min_samples_split:
-                    # if feat < 5 or feat % 20 == 0:
-                        # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals < min_samples_split={self.min_samples_split}, SKIP")
-                    continue
-
-                # CLASSIFICAZIONE =====================
-
-                # Logica generazione: prima tenta MDL standard (force=False),
-                # se non trova cut points ritenta con force=True (fallback).
-                # Se anche il fallback non produce cut points utili, la feature viene scartata.
-                mdl_discretizer = EntropyMDL(force=False)
-                cut_points = mdl_discretizer(col_vals, y)
-
-                if len(cut_points) == 0:
-                    mdl_discretizer_forced = EntropyMDL(force=True)
-                    cut_points = mdl_discretizer_forced(col_vals, y)
-
-                if len(cut_points) == 0:
-                    # Nessun cut trovato nemmeno con force=True: feature non discriminativa, skip
-                    feat_elapsed = time.time() - feat_start
-                    # if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
-                        # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals, 0 cuts (anche con force), SKIP")
-                    continue
-
-                cp, distributions = get_interval_distributions(col_vals, y, cut_points)
-                X_mini, y_mini, weights = build_compact_dataset(cp, distributions, strategy="cut_point")
-
-                # feat_elapsed = time.time() - feat_start
-                # if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
-                    # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals, {len(cut_points)} cuts, took {feat_elapsed:.3f}s")
-
-                # Store dei dati
-                compressed_column_data.append({
-                    'feature_idx': feat,
-                    'X_mini': X_mini,
-                    'y_mini': y_mini,
-                    'weights': weights,
-                    # 'cut_points': cut_points
-                })
-            total_discr = time.time() - start_time_discr
+        # compressed_column_data = []
+        # if self.discretize:
+        #     n_features = X.shape[1]
+        #     n_samples = X.shape[0]
+        #     # print(f"\n>>> [DEBUG] Discretizing {n_features} features × {n_samples} samples ...")
+        #     start_time_discr = time.time()
+        #     for feat in range(n_features):
+        #         feat_start = time.time()
+        #         col_vals = X[:, feat]
+        #         n_unique = len(np.unique(col_vals))
+        #         if n_unique < self.min_samples_split:
+        #             # if feat < 5 or feat % 20 == 0:
+        #                 # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals < min_samples_split={self.min_samples_split}, SKIP")
+        #             continue
+        #
+        #         # CLASSIFICAZIONE =====================
+        #
+        #         # Logica generazione: prima tenta MDL standard (force=False),
+        #         # se non trova cut points ritenta con force=True (fallback).
+        #         # Se anche il fallback non produce cut points utili, la feature viene scartata.
+        #         mdl_discretizer = EntropyMDL(force=False)
+        #         cut_points = mdl_discretizer(col_vals, y)
+        #
+        #         if len(cut_points) == 0:
+        #             mdl_discretizer_forced = EntropyMDL(force=True)
+        #             cut_points = mdl_discretizer_forced(col_vals, y)
+        #
+        #         if len(cut_points) == 0:
+        #             # Nessun cut trovato nemmeno con force=True: feature non discriminativa, skip
+        #             feat_elapsed = time.time() - feat_start
+        #             # if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
+        #                 # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals, 0 cuts (anche con force), SKIP")
+        #             continue
+        #
+        #         cp, distributions = get_interval_distributions(col_vals, y, cut_points)
+        #         X_mini, y_mini, weights = build_compact_dataset(cp, distributions, strategy="cut_point")
+        #
+        #         # feat_elapsed = time.time() - feat_start
+        #         # if feat < 5 or feat % 20 == 0 or feat_elapsed > 0.5:
+        #             # print(f"  [DEBUG] feat {feat}/{n_features}: {n_unique} unique vals, {len(cut_points)} cuts, took {feat_elapsed:.3f}s")
+        #
+        #         # Store dei dati
+        #         compressed_column_data.append({
+        #             'feature_idx': feat,
+        #             'X_mini': X_mini,
+        #             'y_mini': y_mini,
+        #             'weights': weights,
+        #             # 'cut_points': cut_points
+        #         })
+        #     total_discr = time.time() - start_time_discr
             # print(f">>> [DEBUG] Discretization DONE: {len(compressed_column_data)} features kept in {total_discr:.2f}s")
 
         for _ in range(self.n_estimators):
@@ -355,43 +363,43 @@ class RandomRuleStumpForest:
             # print(self.discretize)
             # print(len(compressed_column_data))
 
-            if self.discretize and len(compressed_column_data) > 0:
+            # if self.discretize and len(compressed_column_data) > 0:
+            #
+            #     # Scelta indice random
+            #     chosen_dict_idx = np.random.choice(len(compressed_column_data))
+            #     if random_sample_seed is not None: random_sample_seed += 1
+            #
+            #     # Estrai i dati compressi
+            #     chosen_data = compressed_column_data[chosen_dict_idx]
+            #     X_mini = chosen_data['X_mini']
+            #     y_mini = chosen_data['y_mini']
+            #     weights = chosen_data['weights']
+            #     feat_idx = chosen_data['feature_idx'] # Assicurati di salvarlo prima!
+            #
+            #     # Imposta random_columns come un array di un solo elemento
+            #     random_columns = np.array([feat_idx])
+            #
+            #     # Fit sui dati mini. 
+            #     # NOTA BENE: il tuo RuleTree deve supportare i pesi!
+            #     rt.fit(X_mini, y_mini, weights)
+            #
+            # # --- VECCHIA LOGICA: Esecuzione standard su X ---
+            # else:
+            random_columns = np.random.choice(range(X.shape[1]), 
+                size = self.max_features, 
+                replace = False
+            )
+            if random_sample_seed is not None: random_sample_seed += 1
 
-                # Scelta indice random
-                chosen_dict_idx = np.random.choice(len(compressed_column_data))
-                if random_sample_seed is not None: random_sample_seed += 1
-                
-                # Estrai i dati compressi
-                chosen_data = compressed_column_data[chosen_dict_idx]
-                X_mini = chosen_data['X_mini']
-                y_mini = chosen_data['y_mini']
-                weights = chosen_data['weights']
-                feat_idx = chosen_data['feature_idx'] # Assicurati di salvarlo prima!
-                
-                # Imposta random_columns come un array di un solo elemento
-                random_columns = np.array([feat_idx])
-                
-                # Fit sui dati mini. 
-                # NOTA BENE: il tuo RuleTree deve supportare i pesi!
-                rt.fit(X_mini, y_mini, weights)
-
-            # --- VECCHIA LOGICA: Esecuzione standard su X ---
+            if not self.bootstrap:
+                rt.fit(X[: , random_columns], y)
             else:
-                random_columns = np.random.choice(range(X.shape[1]), 
-                    size = self.max_features, 
-                    replace = False
-                )
-                if random_sample_seed is not None: random_sample_seed += 1
+                np.random.seed(random_sample_seed)
+                random_rows = np.random.choice(range(X.shape[0]), size = self.max_samples)
+                if random_sample_seed is not None:
+                    random_sample_seed += 1
 
-                if not self.bootstrap:
-                    rt.fit(X[: , random_columns], y)
-                else:
-                    np.random.seed(random_sample_seed)
-                    random_rows = np.random.choice(range(X.shape[0]), size = self.max_samples)
-                    if random_sample_seed is not None:
-                        random_sample_seed += 1
-
-                    rt.fit(X[np.ix_(random_rows, random_columns)], y[random_rows])
+                rt.fit(X[np.ix_(random_rows, random_columns)], y[random_rows])
 
             # =====================================================
             # Valutazione dello split
@@ -583,6 +591,24 @@ class PivotTree:
           node.is_leaf = True
           self.labels_[node.idx] = leaf_labels
 
+    def _ensure_pairwise_distance(self, X):
+        if self.distance_matrix is None:
+            return LazyPairwiseDistance(X, metric=self.pairwise_metric)
+
+        if isinstance(self.distance_matrix, AbstractPairwiseDistance):
+            return self.distance_matrix
+
+        if isinstance(self.distance_matrix, np.ndarray):
+            return PrecomputedPairwiseDistance(
+                X,
+                self.distance_matrix,
+                metric=self.pairwise_metric,
+            )
+
+        raise TypeError(
+            'distance_matrix deve essere None, un np.ndarray, o un oggetto compatibile con AbstractPairwiseDistance'
+        )
+
     def find_medoids(self, idxs_iter):
         """
         Identifies the representative medoids (pivots) for each class 
@@ -637,16 +663,18 @@ class PivotTree:
 
             idxs_class_global = idxs_iter[mask]
 
-            # @matrix_explanation
-            # Forma: (num_campioni_classe, num_campioni_classe) — matrice QUADRATA simmetrica.
-            # Righe: campioni della classe corrente (indici globali: idxs_class_global).
-            # Colonne: gli stessi campioni della classe corrente.
-            # Cella [i,j]: distanza tra il campione i e il campione j, entrambi appartenenti alla stessa classe.
-            # Scopo: trovare il medoide, ovvero il punto che minimizza la somma delle distanze
-            #        verso tutti gli altri punti della stessa classe (il punto più "centrale").
-            class_sub_matrix = self.distance_matrix[idxs_class_global, idxs_class_global]
-            # Find index that minimize the distance in idxs_class_global (the medoid)
-            local_min_idx = np.argmin(class_sub_matrix.sum())  
+            class_sub_matrix = DistanceMatrixView(
+                self.distance_matrix,
+                idxs_class_global,
+                idxs_class_global,
+            )
+            row_sums = np.array([
+                np.sum(class_sub_matrix[row_idx, :])
+                for row_idx in range(len(idxs_class_global))
+            ])
+
+            # Find index that minimizes the sum of distances in idxs_class_global (the medoid)
+            local_min_idx = np.argmin(row_sums)
 
             best_prot_idx = idxs_class_global[local_min_idx]
 
@@ -663,9 +691,7 @@ class PivotTree:
         self.__X = X
         self.__y = y
 
-        if self.distance_matrix is None:
-            self.distance_matrix = LazyPairwiseDistance(self.__X, metric=self.pairwise_metric)
-        else: pass
+        self.distance_matrix = self._ensure_pairwise_distance(self.__X)
 
         n_idx, n_features = X.shape
         idx = np.arange(n_idx)
@@ -774,9 +800,6 @@ class PivotTree:
 
             self.__queue.append((idx_all_l, node_depth + 1, node_l))
             self.__queue.append((idx_all_r, node_depth + 1, node_r))
-
-
-        print(self.distance_matrix.get_usage_stats())
 
         if self.prune_tree:
             self._prune_tree()
@@ -948,9 +971,7 @@ class PivotTree:
                 )
 
             # Creazione della sottomatrice distanze
-            if isinstance(self.distance_matrix, AbstractPairwiseDistance):
-                sub_matrix_class = DistanceMatrixView(self.distance_matrix, idx_iter, idxs_candidate_pivots)
-            else: sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
+            sub_matrix_class = DistanceMatrixView(self.distance_matrix, idx_iter, idxs_candidate_pivots)
 
             # print(f"  [choose_pivot_fast] class={class_label}, sub_matrix_class shape={sub_matrix_class.shape}")
 
@@ -992,9 +1013,7 @@ class PivotTree:
                         best_random_columns_selected = np.atleast_1d(forest_obl.best_random_columns_).astype(int)
                         # Ricalcolo indici e matrice ridotta in base alle feature selezionate dal forest
                         idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
-                        if isinstance(self.distance_matrix, AbstractPairwiseDistance):
-                            sub_matrix_class = DistanceMatrixView(self.distance_matrix, idx_iter, idxs_candidate_pivots)
-                        else: sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
+                        sub_matrix_class = DistanceMatrixView(self.distance_matrix, idx_iter, idxs_candidate_pivots)
                 
                 else:
                     # print("    [DEBUG] Standard Oblique Tree")
@@ -1051,10 +1070,7 @@ class PivotTree:
                     best_random_columns_selected = forest_axis.best_random_columns_
                     # Ricalcolo indici e matrice ridotta
                     idxs_candidate_pivots = idxs_candidate_pivots[best_random_columns_selected]
-                    if isinstance(self.distance_matrix, AbstractPairwiseDistance):
-                        sub_matrix_class = DistanceMatrixView(self.distance_matrix, idx_iter, idxs_candidate_pivots)
-                    else:
-                        sub_matrix_class = self.distance_matrix[idx_iter, idxs_candidate_pivots]
+                    sub_matrix_class = DistanceMatrixView(self.distance_matrix, idx_iter, idxs_candidate_pivots)
 
                 else:
                     model_axis = RuleTree(
