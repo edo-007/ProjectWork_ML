@@ -35,7 +35,6 @@ from distance_methods import NaivePairwiseDistance, LazyPairwiseDistance, Nystro
 OUTPUT_DIR = os.path.join(os.path.dirname(__file__), "..", "Output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-# Palette coerente per i 4 metodi
 COLORS = {
     "Naive":         "#e74c3c",
     "Lazy":          "#3498db",
@@ -615,7 +614,7 @@ def bench_scalability(N_list, D=20, n_components=100):
     fig.tight_layout()
     path = os.path.join(OUTPUT_DIR, "bench_scalability.png")
     fig.savefig(path, dpi=150)
-    print(f"  📊 Grafico salvato: {path}")
+    print(f" Grafico salvato: {path}")
     plt.close(fig)
 
     # ── Grafici zoom (senza Naive) ──
@@ -639,7 +638,7 @@ def bench_scalability(N_list, D=20, n_components=100):
     fig2.tight_layout()
     path2 = os.path.join(OUTPUT_DIR, "bench_scalability_zoom.png")
     fig2.savefig(path2, dpi=150)
-    print(f"  📊 Grafico salvato: {path2}")
+    print(f"  Grafico salvato: {path2}")
     plt.close(fig2)
 
     return results

@@ -41,27 +41,22 @@ DATASETS = {
 }
 
 COMMON_PARAMS = dict(
-    # max_depth=4,
-    # min_samples_leaf=3,
-    # min_samples_split=5,
+    max_depth=100,
+    min_samples_leaf=3,
+    min_samples_split=5,
     pairwise_metric='euclidean',
     random_state=42,
 )
 
 OUT_DIR = os.path.join(os.path.dirname(__file__), 'benchmark_margin_plots')
 
-# Griglie 1D ─ un parametro alla volta, gli altri ai default
-GRID_1D = {
-    'keep_ratio':      [0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.0],
-    'max_candidates':  [5, 10, 20, 40, 60, 80, 100, 150, 200],
-    'max_evaluations': [20, 50, 100, 150, 200, 300, None],  # None = nessun subsampling
-}
-
 # Griglia 2D ─ coppie da esplorare
 GRID_2D = {
     ('keep_ratio', 'max_candidates'): {
         'keep_ratio':     [0.10, 0.20, 0.40, 0.60, 0.80, 1.0],
-        'max_candidates': [5, 10, 20, 40, 80, 150],
+        # 'keep_ratio':     [0.05, 0.10],
+        'max_candidates': [2, 5, 10, 20, 40, 80, 150, None],
+        # 'max_candidates': [2],
     },
     ('keep_ratio', 'max_evaluations'): {
         'keep_ratio':      [0.10, 0.20, 0.40, 0.60, 0.80, 1.0],
@@ -155,99 +150,99 @@ def evaluate_cv(X, y, filter_params, n_splits=CV_SPLITS):
 # 1D SWEEP
 # ═══════════════════════════════════════════════════════════════
 
-def run_1d_sweep():
-    """Per ogni parametro ed ogni dataset, varia il parametro e registra le metriche."""
-    print('\n' + '=' * 70)
-    print('  SWEEP 1D')
-    print('=' * 70)
-
-    for param_name, values in GRID_1D.items():
-        fig, axes = plt.subplots(len(METRIC_LABELS), len(DATASETS),
-                                 figsize=(4 * len(DATASETS), 3.5 * len(METRIC_LABELS)),
-                                 squeeze=False)
-        fig.suptitle(f'Impatto di {param_name}', fontsize=14, fontweight='bold')
-
-        for j, (ds_name, loader) in enumerate(DATASETS.items()):
-            X_tr, X_te, y_tr, y_te = load_split(loader)
-
-            # Baseline senza filtro
-            baseline = evaluate(X_tr, X_te, y_tr, y_te, filter_params=None)
-
-            results = {m: [] for m in METRIC_LABELS}
-            x_vals = []
-
-            for v in values:
-                label = 'None' if v is None else v
-                x_vals.append(label)
-
-                params = {param_name: v}
-                res = evaluate(X_tr, X_te, y_tr, y_te, filter_params=params)
-
-                for m in METRIC_LABELS:
-                    results[m].append(res[m])
-
-            # Plot
-            x_pos = np.arange(len(x_vals))
-            for i, metric in enumerate(METRIC_LABELS):
-                ax = axes[i][j]
-                ax.plot(x_pos, results[metric], 'o-', linewidth=1.5, markersize=5, color='#1f77b4')
-                ax.axhline(baseline[metric], color='#d62728', linestyle='--',
-                           linewidth=1, alpha=0.7, label='no filter')
-                ax.set_xticks(x_pos)
-                ax.set_xticklabels([str(v) for v in x_vals], fontsize=8, rotation=45)
-                if i == len(METRIC_LABELS) - 1:
-                    ax.set_xlabel(param_name, fontsize=9)
-                if j == 0:
-                    ax.set_ylabel(METRIC_LABELS[metric], fontsize=9)
-                if i == 0:
-                    ax.set_title(ds_name, fontsize=10)
-                ax.legend(fontsize=7, loc='best')
-                ax.grid(True, alpha=0.3)
-
-        plt.tight_layout(rect=[0, 0, 1, 0.95])
-        path = os.path.join(OUT_DIR, f'1d_{param_name}.png')
-        plt.savefig(path, dpi=150)
-        plt.close()
-        print(f'  → Salvato: {path}')
-
-    # ── use_relative_distance (booleano, grafico a barre) ──
-    fig, axes = plt.subplots(1, len(METRIC_LABELS),
-                             figsize=(4 * len(METRIC_LABELS), 4), squeeze=False)
-    fig.suptitle('Impatto di use_relative_distance', fontsize=14, fontweight='bold')
-
-    bar_data = {m: {} for m in METRIC_LABELS}
-    ds_names_list = list(DATASETS.keys())
-
-    for ds_name, loader in DATASETS.items():
-        X_tr, X_te, y_tr, y_te = load_split(loader)
-
-        for urd in [False, True]:
-            params = {'use_relative_distance': urd}
-            res = evaluate(X_tr, X_te, y_tr, y_te, filter_params=params)
-            label = 'True' if urd else 'False'
-            for m in METRIC_LABELS:
-                bar_data[m].setdefault(label, []).append(res[m])
-
-    x = np.arange(len(ds_names_list))
-    width = 0.35
-    for i, metric in enumerate(METRIC_LABELS):
-        ax = axes[0][i]
-        vals_f = bar_data[metric]['False']
-        vals_t = bar_data[metric]['True']
-        ax.bar(x - width / 2, vals_f, width, label='False', color='#1f77b4')
-        ax.bar(x + width / 2, vals_t, width, label='True', color='#ff7f0e')
-        ax.set_xticks(x)
-        ax.set_xticklabels(ds_names_list, fontsize=9)
-        ax.set_ylabel(METRIC_LABELS[metric], fontsize=9)
-        ax.set_title(METRIC_LABELS[metric], fontsize=10)
-        ax.legend(fontsize=8, title='use_relative_distance')
-        ax.grid(True, alpha=0.3, axis='y')
-
-    plt.tight_layout(rect=[0, 0, 1, 0.93])
-    path = os.path.join(OUT_DIR, '1d_use_relative_distance.png')
-    plt.savefig(path, dpi=150)
-    plt.close()
-    print(f'  → Salvato: {path}')
+# def run_1d_sweep():
+#     """Per ogni parametro ed ogni dataset, varia il parametro e registra le metriche."""
+#     print('\n' + '=' * 70)
+#     print('  SWEEP 1D')
+#     print('=' * 70)
+#
+#     for param_name, values in GRID_1D.items():
+#         fig, axes = plt.subplots(len(METRIC_LABELS), len(DATASETS),
+#                                  figsize=(4 * len(DATASETS), 3.5 * len(METRIC_LABELS)),
+#                                  squeeze=False)
+#         fig.suptitle(f'Impatto di {param_name}', fontsize=14, fontweight='bold')
+#
+#         for j, (ds_name, loader) in enumerate(DATASETS.items()):
+#             X_tr, X_te, y_tr, y_te = load_split(loader)
+#
+#             # Baseline senza filtro
+#             baseline = evaluate(X_tr, X_te, y_tr, y_te, filter_params=None)
+#
+#             results = {m: [] for m in METRIC_LABELS}
+#             x_vals = []
+#
+#             for v in values:
+#                 label = 'None' if v is None else v
+#                 x_vals.append(label)
+#
+#                 params = {param_name: v}
+#                 res = evaluate(X_tr, X_te, y_tr, y_te, filter_params=params)
+#
+#                 for m in METRIC_LABELS:
+#                     results[m].append(res[m])
+#
+#             # Plot
+#             x_pos = np.arange(len(x_vals))
+#             for i, metric in enumerate(METRIC_LABELS):
+#                 ax = axes[i][j]
+#                 ax.plot(x_pos, results[metric], 'o-', linewidth=1.5, markersize=5, color='#1f77b4')
+#                 ax.axhline(baseline[metric], color='#d62728', linestyle='--',
+#                            linewidth=1, alpha=0.7, label='no filter')
+#                 ax.set_xticks(x_pos)
+#                 ax.set_xticklabels([str(v) for v in x_vals], fontsize=8, rotation=45)
+#                 if i == len(METRIC_LABELS) - 1:
+#                     ax.set_xlabel(param_name, fontsize=9)
+#                 if j == 0:
+#                     ax.set_ylabel(METRIC_LABELS[metric], fontsize=9)
+#                 if i == 0:
+#                     ax.set_title(ds_name, fontsize=10)
+#                 ax.legend(fontsize=7, loc='best')
+#                 ax.grid(True, alpha=0.3)
+#
+#         plt.tight_layout(rect=[0, 0, 1, 0.95])
+#         path = os.path.join(OUT_DIR, f'1d_{param_name}.png')
+#         plt.savefig(path, dpi=150)
+#         plt.close()
+#         print(f'  → Salvato: {path}')
+#
+#     # ── use_relative_distance (booleano, grafico a barre) ──
+#     fig, axes = plt.subplots(1, len(METRIC_LABELS),
+#                              figsize=(4 * len(METRIC_LABELS), 4), squeeze=False)
+#     fig.suptitle('Impatto di use_relative_distance', fontsize=14, fontweight='bold')
+#
+#     bar_data = {m: {} for m in METRIC_LABELS}
+#     ds_names_list = list(DATASETS.keys())
+#
+#     for ds_name, loader in DATASETS.items():
+#         X_tr, X_te, y_tr, y_te = load_split(loader)
+#
+#         for urd in [True]:
+#             params = {'use_relative_distance': urd}
+#             res = evaluate(X_tr, X_te, y_tr, y_te, filter_params=params)
+#             label = 'True' if urd else 'False'
+#             for m in METRIC_LABELS:
+#                 bar_data[m].setdefault(label, []).append(res[m])
+#
+#     x = np.arange(len(ds_names_list))
+#     width = 0.35
+#     for i, metric in enumerate(METRIC_LABELS):
+#         ax = axes[0][i]
+#         vals_f = bar_data[metric]['False']
+#         vals_t = bar_data[metric]['True']
+#         ax.bar(x - width / 2, vals_f, width, label='False', color='#1f77b4')
+#         ax.bar(x + width / 2, vals_t, width, label='True', color='#ff7f0e')
+#         ax.set_xticks(x)
+#         ax.set_xticklabels(ds_names_list, fontsize=9)
+#         ax.set_ylabel(METRIC_LABELS[metric], fontsize=9)
+#         ax.set_title(METRIC_LABELS[metric], fontsize=10)
+#         ax.legend(fontsize=8, title='use_relative_distance')
+#         ax.grid(True, alpha=0.3, axis='y')
+#
+#     plt.tight_layout(rect=[0, 0, 1, 0.93])
+#     path = os.path.join(OUT_DIR, '1d_use_relative_distance.png')
+#     plt.savefig(path, dpi=150)
+#     plt.close()
+#     print(f'  → Salvato: {path}')
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -285,6 +280,7 @@ def run_2d_sweep():
                         mat[m][i, j] = res[m]
 
                     current_best = best_configs.get(ds_name)
+                    # print(res['accuracy'])
                     candidate = {
                         'params': dict(params),
                         'source': (p1, p2),
@@ -401,7 +397,6 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     print(f'Output directory: {OUT_DIR}\n')
 
-    run_1d_sweep()
     best_configs = run_2d_sweep()
     run_best_heatmap_config_with_relative_cv(best_configs)
 

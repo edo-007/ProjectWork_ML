@@ -71,6 +71,17 @@ class DistanceMatrixView:
         else: # array/list di indici
             global_cols = self.col_indices[np.asarray(c_key).ravel()]
 
+
+        # ------------------------------------------------------------------
+        # STRESS-TEST: INIEZIONE DEL RITARDO COMPUTAZIONALE
+        # ------------------------------------------------------------------
+        # delay_per_distance = 0.0001
+        # # Calcoliamo l'esatta area (numero di celle) richiesta dalla sottomatrice
+        # n_cells = len(global_rows) * len(global_cols)
+        # if n_cells > 0:
+        #     time.sleep(n_cells * delay_per_distance)
+        # ------------------------------------------------------------------
+
         # Otteniamo la sottomatrice (reale calcolo)
         res = self.distance_matrix[global_rows, global_cols]
 
@@ -749,7 +760,7 @@ class PivotTree:
 
             # ── Check unicità split ──
             if len(np.unique(labels)) == 1:
-                print('Unique labels found')
+                # print('Unique labels found')
                 self._make_leaf(node)
                 nbr_curr_nodes += 1
                 continue
@@ -837,7 +848,7 @@ class PivotTree:
         max_evaluations = p['max_evaluations']
         n_candidates = len(idxs_candidate_pivots)
 
-        if len(unique_classes) <= 1 or n_candidates <= max_candidates:
+        if len(unique_classes) <= 1 or not max_candidates or n_candidates <= max_candidates:
             return idxs_candidate_pivots
 
         # Eventuale SUBSAMPLING

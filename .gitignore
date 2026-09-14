@@ -250,11 +250,11 @@ pyrightconfig.json
 
 # @Edo
 PivotTree/.venv
-PivotTree/requirements.txt
+# PivotTree/requirements.txt
 PivotTree/runtest.py
 PivotTree/results.txt
 PivotTree/Output
-PivotTree/tests
+PivotTree/tests/__pycache__
 # @END #################
 
 
