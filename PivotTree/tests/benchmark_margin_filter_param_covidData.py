@@ -110,10 +110,10 @@ def evaluate(X_train, X_test, y_train, y_test, filter_params):
     Ritorna dict con accuracy, time, dist_pct.
     """
     lazy_dist = LazyPairwiseDistance(X_train, metric='euclidean', track_usage=True)
-
+    filter_params['use_relative_distance'] = True
     pt = PivotTree(
         **COMMON_PARAMS,
-        distance_matrix=lazy_dist,
+        distance_matrix=lazy_dist,  
         margin_filter_params=filter_params,
     )
 
@@ -137,6 +137,16 @@ def load_split(loader):
 # ═══════════════════════════════════════════════════════════════
 # 2D SWEEP (HEATMAP)
 # ═══════════════════════════════════════════════════════════════
+sample_ratio = 0.3
+
+def random_sample(X, y, ratio):
+    # Genera una permutazione casuale degli indici
+    indices = np.random.permutation(len(X))
+    # Calcola quanti elementi prendere
+    limit = int(len(X) * ratio)
+    # Seleziona i primi 'limit' indici e applicali a X e y
+    sampled_indices = indices[:limit]
+    return X[sampled_indices], y[sampled_indices]
 
 def run_2d_sweep():
     """Per ogni coppia di parametri, genera heatmap accuracy/time/dist per dataset."""
@@ -152,11 +162,12 @@ def run_2d_sweep():
 
         embs = load_embeddings('./tests/data/new_Covid.joblib')
         ds_name = "CovidDataset"
+        print("hxush")
 
-        X_tr = embs['X_train']
-        y_tr = embs['y_train']
-        X_te = embs['X_test']
-        y_te = embs['y_test']
+        # Applicazione del campionamento
+        X_tr, y_tr = random_sample(embs['X_train'], embs['y_train'], sample_ratio)
+        X_te, y_te = random_sample(embs['X_test'], embs['y_test'], sample_ratio)
+
 
         n1, n2 = len(v1_list), len(v2_list)
         mat = {m: np.zeros((n1, n2)) for m in METRIC_LABELS}
